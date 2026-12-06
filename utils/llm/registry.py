@@ -105,5 +105,28 @@ def _openai_factory() -> Backend:
     return OpenAIBackend()
 
 
+def _claude_code_factory() -> Backend:
+    from utils.llm.backends.claude_code_backend import ClaudeCodeBackend
+
+    return ClaudeCodeBackend()
+
+
+def _opencode_factory() -> Backend:
+    from utils.llm.backends.opencode_backend import OpenCodeBackend
+
+    return OpenCodeBackend()
+
+
+def _codex_factory() -> Backend:
+    from utils.llm.backends.codex_backend import CodexBackend
+
+    return CodexBackend()
+
+
 register_backend("gemini", _gemini_factory)
 register_backend("openai", _openai_factory)
+# Agent-CLI backends: importing them never needs the CLI; a missing binary is
+# reported when the first call is made.
+register_backend("claude-code", _claude_code_factory)
+register_backend("opencode", _opencode_factory)
+register_backend("codex", _codex_factory)

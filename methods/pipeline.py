@@ -49,8 +49,12 @@ settings it uses, and the source of the agent and prompt modules it runs,
 so editing a prompt reruns its stage and everything after it.
 
 Each stage is attempted up to ``MAX_STAGE_ATTEMPTS`` times. A
-``UsageLimitError`` (raised, or swallowed by an agent) is never retried: the
-stage is marked ``interrupted`` and the run stops so it can be resumed.
+``RunStopError`` (raised, or swallowed by an agent) is never retried: the
+stage is marked ``interrupted`` and the run stops so it can be resumed. It
+is either a ``UsageLimitError`` (wait for the limit to reset) or a
+``FatalBackendError`` (fix the setup first, e.g. log in to an agent CLI,
+install it, or set a model it knows); ``run_state.json`` records which in
+``"stop": {"reason": ..., "message": ...}``.
 
 The run also sets ``SOURCE_DATE_EPOCH``/``FORCE_SOURCE_DATE`` (unless already
 set) to a timestamp fixed at the run's creation, so that pdfTeX writes the
@@ -579,7 +583,7 @@ def _run_stage(state: RunState, stage: Stage, input_hash: str, summary: dict) ->
         error = None
         try:
             stage.run()
-        except llm.UsageLimitError as e:
+        except llm.RunStopError as e:
             error = e
         except Exception as e:
             error = e
@@ -592,16 +596,22 @@ def _run_stage(state: RunState, stage: Stage, input_hash: str, summary: dict) ->
             raise
 
         finished = time.time()
-        limit = llm.usage_limit_error()
-        if limit is not None:
+        stop = llm.stop_error()
+        if stop is not None:
+            usage = isinstance(stop, llm.UsageLimitError)
+            label = "Usage limit" if usage else "Stopped"
             state.update_stage(
                 stage.name,
                 status="interrupted",
-                error=f"Usage limit: {limit}",
+                error=f"{label}: {stop}",
                 finished_at=finished,
                 duration_sec=finished - started,
             )
-            print(f"[Stage {stage.name}] Stopped: usage limit reached ({limit}).")
+            state.update(stop={"reason": stop.reason, "message": str(stop)})
+            if usage:
+                print(f"[Stage {stage.name}] Stopped: usage limit reached ({stop}).")
+            else:
+                print(f"[Stage {stage.name}] Stopped: {stop}")
             return "interrupted"
 
         if error is None:
@@ -658,7 +668,7 @@ def run_paper(config: PaperConfig) -> bool:
     usage limit; run_state.json then says which (status "failed" or
     "interrupted") and the run can be resumed by calling this again.
     """
-    llm.reset_usage_limit()
+    llm.reset_stop()
     llm.cache.start_session()
     llm_config = active_config()
     llm.set_max_concurrency(llm_config.max_concurrency)
@@ -692,7 +702,7 @@ def run_paper(config: PaperConfig) -> bool:
     state.data["stages"] = {
         n: state.data["stages"][n] for n in names if n in state.data["stages"]
     }
-    state.update(status="running")
+    state.update(status="running", stop=None)
 
     try:
         pipeline.check_inputs()

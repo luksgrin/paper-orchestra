@@ -73,15 +73,35 @@ def split_model(model, backend: Optional[str] = None):
     return ("" if model is None else str(model)), backend
 
 
-class UsageLimitError(RuntimeError):
+class RunStopError(RuntimeError):
+    """The run must stop now: retrying, or making more calls, cannot help.
+
+    Never retried. Once one is raised by a backend, every later
+    ``utils.llm.generate`` call in the process fails fast with an error of
+    the same type (until ``reset_stop()``), so agents that swallow
+    exceptions wind down quickly and the pipeline stops the run cleanly,
+    marking the stage interrupted so it can be resumed after the cause is
+    fixed. ``reason`` is a short machine-readable kind.
+    """
+
+    reason = "stop"
+
+
+class UsageLimitError(RunStopError):
     """The backend hit a usage limit or quota; waiting, not retrying, helps.
 
-    Backends raise it for conditions such as a subscription usage cap. It is
-    never retried. Once one is raised, every later ``utils.llm.generate``
-    call in the process fails fast with the same error (until
-    ``reset_usage_limit()``), so agents that swallow exceptions wind down
-    quickly and the pipeline can stop the run cleanly for a later resume.
+    Backends raise it for conditions such as a subscription usage cap.
     """
+
+    reason = "usage_limit"
+
+
+class FatalBackendError(RunStopError):
+    """A configuration or login problem the user has to fix, e.g. an
+    agent CLI that is not logged in or not installed, or a model the
+    backend does not know."""
+
+    reason = "fatal"
 
 
 @dataclass(frozen=True)
