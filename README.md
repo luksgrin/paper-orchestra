@@ -60,7 +60,7 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     SMTP_PASSWORD=your_password
     ```
 
-    The Semantic Scholar key is optional but recommended ([request one here](https://www.semanticscholar.org/product/api#api-key-form)). The literature agent verifies every candidate paper on Semantic Scholar; without a key, requests share a pool with all unauthenticated users and are often rejected with HTTP 429. The pipeline then retries with backoff (up to about 2 minutes per lookup), stops looking up papers after several lookups in a row stay rate-limited, and logs how many candidate papers were dropped and why, so the paper may cite far fewer papers. With a key, lookups are paced at about one per second.
+    **Literature sources.** The literature agent verifies every candidate paper (title match, authors, date, venue, abstract) against paper-metadata services, tried in order. Without any key it uses [arXiv](https://info.arxiv.org/help/api/tou.html) (paced at one request every 3 seconds, abstracts but no citation counts) and then [OpenAlex](https://help.openalex.org/how-to-use-the-api/rate-limits-and-authentication) (citation counts; its keyless budget allows about 100 searches a day per IP address). A Semantic Scholar key is optional ([request one here](https://www.semanticscholar.org/product/api#api-key-form)); with `SEMANTIC_SCHOLAR_API_KEY` set, Semantic Scholar is tried first (without a key its requests are almost always rejected with HTTP 429, so it is not used). Each paper records which source it came from, the log counts drops per reason and per source, and the order can be changed in `paper-orchestra.toml` (`[literature] sources = [...]`).
 
 ## Dataset
 
