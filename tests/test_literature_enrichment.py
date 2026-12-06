@@ -16,6 +16,7 @@
 the stop after repeated rate limits, and caching of successes only. The
 lookup itself is faked (see test_scholar_backoff.py for the request layer)."""
 
+from tests.conftest import install_sources
 from utils import llm, scholar_utils as su
 
 PAPER = {
@@ -51,7 +52,7 @@ def test_enrichment_drop_reasons_are_counted_and_logged(tmp_path, monkeypatch, c
         lookups.append(title)
         return outcomes[title]
 
-    monkeypatch.setattr(lit, "s2_lookup", fake_lookup)
+    install_sources(monkeypatch, fake_lookup, ["arxiv"])
     candidates = [{"title": t, "year": 2015, "reason": "r"} for t in outcomes]
     # Repeats: of a found paper, of a final miss (not re-queried) and of a
     # rate-limited one (queried again).
@@ -69,6 +70,7 @@ def test_enrichment_drop_reasons_are_counted_and_logged(tmp_path, monkeypatch, c
         output_dir=str(tmp_path / "lit"),
         model_name="m",
         discovery_model_name="m",
+        literature_sources=["arxiv"],
     )
     monkeypatch.setattr(agent, "_process_search_task_google", lambda *a: candidates)
     registry = {}
@@ -90,7 +92,7 @@ def test_enrichment_drop_reasons_are_counted_and_logged(tmp_path, monkeypatch, c
     assert lookups.count("Limited Paper") == 2
     out = capsys.readouterr().out
     assert "10 candidates, 1 added, 9 dropped" in out
-    assert "rate-limited by Semantic Scholar after retries: 2" in out
+    assert "rate-limited after retries: 2" in out
     assert "dropped [no_abstract]: Bare Paper" in out
     assert "SEMANTIC_SCHOLAR_API_KEY" in out
 
@@ -102,7 +104,7 @@ def test_stops_querying_after_consecutive_rate_limits(tmp_path, monkeypatch, cap
     # A cached success from an earlier run is still used after the stop.
     llm.cache.memoize_json(
         "semantic_scholar",
-        ["s2_title_search", "Cached Paper", 2015, "2024-11"],
+        ["arxiv_title_search", "Cached Paper", 2015, "2024-11"],
         lambda: dict(PAPER, title="Cached Paper"),
     )
     lookups = []
@@ -111,7 +113,7 @@ def test_stops_querying_after_consecutive_rate_limits(tmp_path, monkeypatch, cap
         lookups.append(title)
         return su.S2Lookup(None, su.RATE_LIMITED, "HTTP 429")
 
-    monkeypatch.setattr(lit, "s2_lookup", fake_lookup)
+    install_sources(monkeypatch, fake_lookup, ["arxiv"])
     n = lit.MAX_CONSECUTIVE_RATE_LIMITED
     titles = [f"Limited {i}" for i in range(n + 2)] + ["Cached Paper"]
     candidates = [{"title": t, "year": 2015, "reason": "r"} for t in titles]
@@ -123,6 +125,7 @@ def test_stops_querying_after_consecutive_rate_limits(tmp_path, monkeypatch, cap
         output_dir=str(tmp_path / "lit"),
         model_name="m",
         discovery_model_name="m",
+        literature_sources=["arxiv"],
     )
     monkeypatch.setattr(agent, "_process_search_task_google", lambda *a: candidates)
     registry = {}
@@ -133,7 +136,7 @@ def test_stops_querying_after_consecutive_rate_limits(tmp_path, monkeypatch, cap
     assert agent.enrichment_counts == {su.RATE_LIMITED: n, "skipped": 2, "added": 1}
     assert list(registry) == ["cachedpaper"]
     out = capsys.readouterr().out
-    assert "skipping the remaining uncached lookups" in out
+    assert "skipping its remaining uncached lookups" in out
     assert f"{n + 2} candidates are missing" in out
 
 
@@ -148,7 +151,7 @@ def test_misses_are_not_cached_successes_are(tmp_path, monkeypatch):
         calls.append(a)
         return replies[min(len(calls) - 1, 1)]
 
-    monkeypatch.setattr(lit, "s2_lookup", fake_lookup)
+    install_sources(monkeypatch, fake_lookup, ["arxiv"])
     agent = lit.HybridLiteratureAgent(
         idea_path="none",
         experimental_log_path="none",
@@ -157,6 +160,7 @@ def test_misses_are_not_cached_successes_are(tmp_path, monkeypatch):
         output_dir=str(tmp_path / "lit"),
         model_name="m",
         discovery_model_name="m",
+        literature_sources=["arxiv"],
     )
     cand = {"title": TITLE, "year": 2015, "reason": "r"}
     task = {"section": "Intro"}

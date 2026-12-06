@@ -75,6 +75,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from methods.agents.content_refinement_agent import ContentRefinementAgent
 from methods.agents.literature_review_agent import HybridLiteratureAgent
+from utils import literature_sources
 from methods.agents.outline_agent import OutlineAgent
 from methods.agents.plotting_agent import PlottingAgent
 from methods.agents.section_writing_agent import SectionWritingAgent
@@ -106,6 +107,9 @@ STAGE_SOURCES = {
     "literature": [
         "methods/agents/literature_review_agent.py",
         "methods/prompts/literature_review_agent.py",
+        "utils/literature_sources.py",
+        "utils/scholar_utils.py",
+        "utils/bibtex.py",
     ],
     "plotting": [
         "methods/agents/plotting_agent.py",
@@ -148,6 +152,8 @@ class PaperConfig:
     max_reflections: int = 3
     fast_model_name: Optional[str] = None
     reference_dir: Optional[str] = None
+    # Paper metadata sources in order; None: the default chain.
+    literature_sources: Optional[List[str]] = None
 
 
 def resolve_models(config: "PaperConfig", llm_config: OrchestraConfig) -> "PaperConfig":
@@ -180,6 +186,7 @@ def resolve_models(config: "PaperConfig", llm_config: OrchestraConfig) -> "Paper
         fast_model_name=pick("fast", config.fast_model_name),
         image_model_name=image if image is not None else False,
         reference_dir=config.reference_dir or llm_config.reference_dir,
+        literature_sources=config.literature_sources or llm_config.literature_sources,
     )
 
 
@@ -294,6 +301,11 @@ class PaperPipeline:
                     "discovery_model": c.fast_model_name,
                     "discovery_backend": self._backend(c.fast_model_name),
                     "research_cutoff": c.research_cutoff,
+                    # The effective order (with Semantic Scholar first when
+                    # its key is set); the key itself is never hashed.
+                    "literature_sources": literature_sources.resolve_order(
+                        c.literature_sources
+                    ),
                 },
                 path_inputs=[
                     "outline",
@@ -427,6 +439,7 @@ class PaperPipeline:
             model_name=c.writer_model_name,
             max_workers=3,
             discovery_model_name=c.fast_model_name,
+            literature_sources=c.literature_sources,
         ).run(outline_path=self.outline_v0, cutoff_date=c.research_cutoff)
         shutil.copy(osp.join(self.lit_dir, "outline_v1.json"), self.outline_path)
         print("[DEBUG] Finished run_literature_agent")

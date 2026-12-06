@@ -37,6 +37,10 @@ Schema::
     [plotting]
     reference_dir = ""            # optional PaperBanana reference data
 
+    [literature]                  # optional; paper metadata sources, in order
+    sources = ["arxiv", "openalex"]   # default: semantic_scholar first when
+                                      # SEMANTIC_SCHOLAR_API_KEY is set
+
 A model of "" or "default" means "the backend's own default model" (only
 backends that have one accept it).
 
@@ -57,7 +61,7 @@ import json
 import os
 import tomllib
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from utils.llm.registry import BACKEND_ENV_VAR, resolve_backend_name
 from utils.llm.types import ModelSpec
@@ -96,7 +100,17 @@ IMAGE_OPT_IN_HINT = (
     "has this section), or pass --image_model_name."
 )
 
-_TOP_KEYS = {"backend", "max_concurrency", "models", "image", "plotting"}
+_TOP_KEYS = {
+    "backend",
+    "max_concurrency",
+    "models",
+    "image",
+    "plotting",
+    "literature",
+}
+
+# Paper metadata sources for the literature stage (utils/literature_sources.py).
+LITERATURE_SOURCES = ("semantic_scholar", "arxiv", "openalex")
 
 
 class ConfigError(ValueError):
@@ -117,6 +131,8 @@ class OrchestraConfig:
     image: Optional[Setting] = None
     image_explicit: bool = False  # an [image] section (or flag) was given
     reference_dir: Optional[str] = None
+    # None: the default chain (depends on SEMANTIC_SCHOLAR_API_KEY).
+    literature_sources: Optional[List[str]] = None
     source: str = "defaults"  # path of the file, or "defaults"
 
     # -- resolution -----------------------------------------------------------
@@ -161,6 +177,7 @@ class OrchestraConfig:
             "image": describe(self.image_spec()),
             "max_concurrency": self.max_concurrency,
             "reference_dir": self.reference_dir,
+            "literature_sources": self.literature_sources,
             "source": self.source,
         }
 
@@ -181,6 +198,7 @@ class OrchestraConfig:
             ),
             "image_explicit": self.image_explicit,
             "reference_dir": self.reference_dir,
+            "literature_sources": self.literature_sources,
             "source": self.source,
         }
 
@@ -200,6 +218,7 @@ class OrchestraConfig:
             ),
             image_explicit=bool(data.get("image_explicit")),
             reference_dir=data.get("reference_dir"),
+            literature_sources=data.get("literature_sources"),
             source=data.get("source", "defaults"),
         )
 
@@ -290,6 +309,28 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
     if reference_dir is not None and not isinstance(reference_dir, str):
         raise ConfigError(f"{source}: plotting.reference_dir must be a string.")
 
+    literature = data.get("literature", {})
+    if not isinstance(literature, dict):
+        raise ConfigError(f"{source}: [literature] must be a table.")
+    _check_keys(literature, {"sources"}, f"{source}: [literature]")
+    literature_sources = literature.get("sources")
+    if literature_sources is not None:
+        where = f"{source}: literature.sources"
+        if (
+            not isinstance(literature_sources, list)
+            or not literature_sources
+            or not all(isinstance(x, str) for x in literature_sources)
+        ):
+            raise ConfigError(f"{where} must be a non-empty list of source names.")
+        unknown = [x for x in literature_sources if x not in LITERATURE_SOURCES]
+        if unknown:
+            raise ConfigError(
+                f"{where}: unknown source(s) {', '.join(unknown)}. "
+                f"Sources: {', '.join(LITERATURE_SOURCES)}."
+            )
+        if len(set(literature_sources)) != len(literature_sources):
+            raise ConfigError(f"{where}: a source is listed twice.")
+
     return OrchestraConfig(
         backend=backend,
         max_concurrency=max_concurrency,
@@ -297,6 +338,7 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
         image=image,
         image_explicit=image_table is not None,
         reference_dir=reference_dir,
+        literature_sources=literature_sources,
         source=source,
     )
 

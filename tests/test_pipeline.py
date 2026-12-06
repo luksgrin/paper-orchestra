@@ -215,7 +215,9 @@ def env(monkeypatch, tmp_path):
             "journal": None,
         }
 
-    monkeypatch.setattr(lit, "s2_lookup", lambda *a: S2Lookup(s2(*a), "found"))
+    from tests.conftest import install_sources
+
+    install_sources(monkeypatch, lambda *a: S2Lookup(s2(*a), "found"))
     monkeypatch.setattr(pb, "PB_DIR", str(tmp_path / "no_paperbanana"))
     monkeypatch.setenv(llm.CACHE_DIR_ENV_VAR, str(tmp_path / "out" / ".llm_cache"))
     monkeypatch.setenv(llm.BACKEND_ENV_VAR, "fake")
