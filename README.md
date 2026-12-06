@@ -20,14 +20,36 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
 
 ## Installation
 
-1.  **Environment Setup**: The project relies on a Conda environment named `paper_orchestra`. You can set up a similar environment with Python 3.11 and install the required dependencies.
+1.  **Environment Setup (uv, recommended)**: Install [uv](https://docs.astral.sh/uv/), then clone the repository and sync the environment. uv reads `pyproject.toml` and the pinned `uv.lock`, and creates `.venv/` with Python 3.11 (from `.python-version`).
+    ```bash
+    git clone https://github.com/luksgrin/paper-orchestra.git
+    cd paper-orchestra
+    uv sync --extra gemini --extra openai
+    ```
+
+    The core install contains only what the pipeline needs regardless of the LLM provider. Provider SDKs and the other tools are optional extras:
+
+    | Extra | Adds | Needed for |
+    |---|---|---|
+    | `gemini` | `google-genai` | Gemini models (the defaults) |
+    | `openai` | `openai` | OpenAI models |
+    | `frontend` | `streamlit` | The interactive demo in `frontend/` |
+    | `eval` | `joblib` | The autoraters in `autoraters/` |
+    | `all` | all of the above | Everything (same set as `requirements.txt`) |
+
+    Pass one `--extra` per extra (`uv sync --extra gemini --extra frontend`), or `uv sync --all-extras`.
+
+    > **Note:** the pipeline modules currently import both the Gemini and the OpenAI SDK at startup, so a paper-writing run needs **both** `--extra gemini --extra openai`, even if you only use one provider. With a missing SDK, `paper-orchestra` exits with a message that names the extra to install. `paper-orchestra --help` works without any extra.
+
+    **Alternative (conda + pip)**: create an environment with Python 3.11 and install the full pinned dependency set from `requirements.txt` (generated from `uv.lock`, equivalent to the `all` extra).
     ```bash
     conda create -n paper_orchestra python=3.11
     conda activate paper_orchestra
     pip install -r requirements.txt
     ```
+    `pip install -e ".[gemini,openai]"` also works and installs the `paper-orchestra` command into the active environment.
 
-2.  **Environment Variables**: Create a `.env` file in the root of the project and add your API keys:
+2.  **Environment Variables**: Create a `.env` file in the root of the project (or in the directory you run `paper-orchestra` from) and add your API keys:
     ```env
     # Add keys if you have them, otherwise leave them empty
     # You need to specify related keys if you want to use the model
@@ -52,14 +74,36 @@ Once available, you should download the dataset and place it under the `datasets
 
 ## Usage
 
-You can run the paper generation pipeline using the provided bash script or directly via the Python CLI.
+The pipeline is exposed as the `paper-orchestra` command (the console script for `paper_writing_cli.py`). You can run it with uv, with `uvx` without a persistent environment, through the provided bash script, or directly with Python.
+
+### Using uv (recommended)
+From the repository root, after `uv sync` (see Installation):
+```bash
+uv run paper-orchestra \
+  --raw_materials_dir /path_to_your_raw_materials/ \
+  --latex_template_dir templates/cvpr2025 \
+  --output_dir /path_to_your_output_folder/ \
+  --use_plotting true
+```
+
+### Using uvx (no persistent environment)
+`uvx` builds the package into a cached, throwaway environment and runs it, so it works from any directory. Name the extras in `--from`:
+```bash
+uvx --from "/path/to/paper-orchestra[gemini,openai]" paper-orchestra \
+  --raw_materials_dir ./raw_materials \
+  --latex_template_dir templates/cvpr2025 \
+  --use_plotting true
+```
+The LaTeX templates in `templates/` ship with the package: if the `--latex_template_dir` path does not exist relative to the current directory, `templates/<name>` (or just `<name>`, e.g. `cvpr2025`) resolves to the bundled template. API keys are read from the environment or from a `.env` file in the current directory.
 
 ### Using the Bash Script
 ```bash
 ./paper_writing_cli.sh
 ```
+The script runs the CLI in the background with `uv run` (or `conda run -n paper_orchestra` if uv is not installed) and logs to `paper_writing_<PAPER_ID>.log`; set `PAPER_ID` in the script first.
 
 ### Using the Python CLI directly
+In an activated environment (conda/pip, or `source .venv/bin/activate`):
 ```bash
 python paper_writing_cli.py \
   --raw_materials_dir /path_to_your_raw_materials/ \
@@ -70,7 +114,7 @@ python paper_writing_cli.py \
 
 ### Key Arguments
 *   `--raw_materials_dir`: (Required) Directory containing the raw materials (e.g., idea and experimental log).
-*   `--latex_template_dir`: (Required) Directory containing the LaTeX template (e.g., `templates/cvpr2025`).
+*   `--latex_template_dir`: (Required) Directory containing the LaTeX template (e.g., `templates/cvpr2025`, or a bundled template name such as `cvpr2025`).
 *   `--output_dir`: Directory to output the generated paper. If not specified, an automatic folder with a timestamp is created.
 *   `--use_plotting`: Enable the plotting agent workflow to generate figures from code (Default: `False`).
 *   `--writer_model_name`: LLM for writer and literature agents.

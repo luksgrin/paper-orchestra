@@ -4,17 +4,18 @@ This directory contains the Streamlit frontend for Paper Orchestra.
 
 ## How to Launch the Demo Locally
 
-1. Ensure you have activated your environment and installed dependencies.
-2. Navigate to the project root directory:
+1. Install the dependencies, including the `frontend` extra (Streamlit) and the LLM SDKs the pipeline needs. From the project root:
    ```bash
    cd paper-orchestra
-   conda activate paper_orchestra
+   uv sync --extra frontend --extra gemini --extra openai
    ```
-3. Run the Streamlit application:
+   With conda/pip instead, `pip install -r requirements.txt` already includes Streamlit; activate the environment with `conda activate paper_orchestra`.
+2. Run the Streamlit application from the project root:
    ```bash
-   streamlit run frontend/app.py
+   uv run streamlit run frontend/app.py
    ```
-4. Open the URL provided in the terminal (usually `http://localhost:8501` or similar) in your browser.
+   (or `streamlit run frontend/app.py` in an activated conda/pip environment).
+3. Open the URL provided in the terminal (usually `http://localhost:8501` or similar) in your browser.
 
 ## How to Kill Unfinished Writing Processes
 
