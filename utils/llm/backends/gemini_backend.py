@@ -32,6 +32,7 @@ from utils.llm.types import (
     CAP_PDF,
     CAP_WEB_SEARCH,
     BackendUnavailableError,
+    UsageLimitError,
     ImageRequest,
     LLMRequest,
     Part,
@@ -174,6 +175,7 @@ def to_gemini_config(request: LLMRequest) -> dict:
 class GeminiBackend:
     name = "gemini"
     capabilities = {CAP_PDF, CAP_IMAGE_IN, CAP_WEB_SEARCH, CAP_IMAGE_GEN}
+    default_parser = staticmethod(parse_gemini_json_results)
 
     def generate(self, request: LLMRequest, model: str) -> Dict[str, Any]:
         contents = [to_gemini_part(p) for p in request.parts]
@@ -226,6 +228,8 @@ class GeminiBackend:
                                 return base64.b64encode(part.inline_data.data).decode(
                                     "utf-8"
                                 )
+            except UsageLimitError:
+                raise
             except Exception as e:
                 print(f"Warning: Gemini API image generation failed {e}.")
                 if attempt + 1 == max_retries:

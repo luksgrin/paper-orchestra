@@ -34,13 +34,17 @@ try:  # Load the repo's .env, as gemini_utils/openai_utils used to on import.
 except ImportError:  # pragma: no cover - python-dotenv is optional here
     pass
 
+from utils.llm import cache
 from utils.llm.api import (
     check_capabilities,
     generate,
     generate_image,
+    reset_usage_limit,
     resolve_backend,
     supports,
+    usage_limit_error,
 )
+from utils.llm.cache import CACHE_DIR_ENV_VAR
 from utils.llm.parsers import (
     identity_parse,
     parse_gemini_json_latex_response,
@@ -69,10 +73,16 @@ from utils.llm.types import (
     ImageRequest,
     LLMRequest,
     Part,
+    UsageLimitError,
 )
 
 __all__ = [
     "ALL_CAPABILITIES",
+    "CACHE_DIR_ENV_VAR",
+    "UsageLimitError",
+    "cache",
+    "reset_usage_limit",
+    "usage_limit_error",
     "BACKEND_ENV_VAR",
     "Backend",
     "BackendUnavailableError",

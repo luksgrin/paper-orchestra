@@ -150,6 +150,7 @@ def to_openai_content(part: Part) -> dict:
 class OpenAIBackend:
     name = "openai"
     capabilities = {CAP_IMAGE_IN}
+    default_parser = staticmethod(parse_openai_json_results)
 
     def generate(self, request: LLMRequest, model: str) -> Dict[str, Any]:
         if request.web_search:

@@ -41,6 +41,8 @@ class FakeBackend:
     the same for ``generate_image`` (base64 strings or None).
     """
 
+    default_parser = staticmethod(parse_gemini_json_results)
+
     def __init__(
         self,
         responses: Union[Iterable[Any], Responder, None] = None,

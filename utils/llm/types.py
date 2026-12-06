@@ -37,6 +37,17 @@ class BackendUnavailableError(ImportError):
     """The SDK a backend needs is not installed."""
 
 
+class UsageLimitError(RuntimeError):
+    """The backend hit a usage limit or quota; waiting, not retrying, helps.
+
+    Backends raise it for conditions such as a subscription usage cap. It is
+    never retried. Once one is raised, every later ``utils.llm.generate``
+    call in the process fails fast with the same error (until
+    ``reset_usage_limit()``), so agents that swallow exceptions wind down
+    quickly and the pipeline can stop the run cleanly for a later resume.
+    """
+
+
 @dataclass(frozen=True)
 class Part:
     """One piece of a prompt: text, or a file given by path or by bytes.

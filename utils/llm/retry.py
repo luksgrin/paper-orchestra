@@ -23,7 +23,7 @@ base of 5), and the last error re-raised.
 import time
 from typing import Any, Callable, Optional
 
-from utils.llm.types import LLMRequest
+from utils.llm.types import LLMRequest, UsageLimitError
 
 
 def backoff_delay(attempt: int, base_interval_sec: float) -> float:
@@ -56,6 +56,10 @@ def call_with_retries(
             return attempt_fn()
         except Exception as e:
             print(failure_message(attempt, e))
+
+            if isinstance(e, UsageLimitError):
+                print("Usage limit reached. Not retrying.")
+                raise e
 
             if is_fatal is not None and is_fatal(e):
                 print(fatal_message)
