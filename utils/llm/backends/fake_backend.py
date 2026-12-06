@@ -41,6 +41,8 @@ class FakeBackend:
     the same for ``generate_image`` (base64 strings or None).
     """
 
+    default_parser = staticmethod(parse_gemini_json_results)
+
     def __init__(
         self,
         responses: Union[Iterable[Any], Responder, None] = None,
@@ -68,7 +70,7 @@ class FakeBackend:
             if not script:
                 raise AssertionError("FakeBackend ran out of scripted responses.")
             item = script.pop(0)
-        if isinstance(item, Exception):
+        if isinstance(item, BaseException):
             raise item
         return item
 

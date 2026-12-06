@@ -17,8 +17,19 @@ import importlib.util
 import sys
 import os
 import shutil
+import shlex
 from datetime import datetime
 from pathlib import Path
+
+from methods.run_state import (
+    ALL_STAGES,
+    CACHE_DIRNAME,
+    hash_path,
+    interrupted_stage,
+    load_state,
+    reset_run,
+)
+from utils.llm.cache import CACHE_DIR_ENV_VAR as _CACHE_DIR_ENV_VAR
 
 # Optional extras of the `paper-orchestra` package, keyed by the top-level
 # module they provide. Used to turn a missing SDK into an install hint.
@@ -229,6 +240,26 @@ def main():
         "Default: the PAPER_ORCHESTRA_BACKEND environment variable, else "
         "chosen per model name (gpt/o1/o3 -> openai, otherwise gemini).",
     )
+    restart_group = parser.add_mutually_exclusive_group()
+    restart_group.add_argument(
+        "--restart",
+        action="store_true",
+        help="Start over in an existing --output_dir: forget the recorded "
+        "progress and the cached model calls. (By default, re-running with an "
+        "existing --output_dir resumes the run.)",
+    )
+    restart_group.add_argument(
+        "--restart-from",
+        "--restart_from",
+        dest="restart_from",
+        default=None,
+        choices=ALL_STAGES,
+        metavar="STAGE",
+        help="Rerun from STAGE on (with fresh model calls), keeping the "
+        "earlier stages of the run in --output_dir. Stages, in order: "
+        + ", ".join(ALL_STAGES)
+        + ".",
+    )
 
     args = parser.parse_args()
 
@@ -239,8 +270,12 @@ def main():
 
     load_dotenv(os.path.join(os.getcwd(), ".env"))
 
-    if args.research_cutoff is None:
-        args.research_cutoff = datetime.now().strftime("%Y-%m")
+    if args.restart_from == "plotting" and not args.use_plotting:
+        print(
+            "Error: --restart-from plotting needs --use_plotting true.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     if not os.path.exists(args.raw_materials_dir):
         print(
@@ -279,11 +314,40 @@ def main():
 
     os.makedirs(base_dir, exist_ok=True)
 
+    # An existing output dir resumes its run unless asked otherwise.
+    if args.restart:
+        reset_run(base_dir)
+    elif args.restart_from:
+        if load_state(base_dir) is None:
+            print(
+                f"Note: no recorded run in {base_dir}; running every stage.",
+                file=sys.stderr,
+            )
+        reset_run(base_dir, from_stage=args.restart_from)
+    previous = load_state(base_dir)
+    if previous is not None:
+        print(f"Resuming the run in {base_dir} (use --restart to start over).")
+
+    if args.research_cutoff is None:
+        # A resumed run keeps the cutoff it started with, so that resuming in
+        # a later month does not change every prompt.
+        stored = (previous or {}).get("config", {}).get("research_cutoff")
+        args.research_cutoff = stored or datetime.now().strftime("%Y-%m")
+
+    # Model calls are cached in the output dir so an interrupted run can be
+    # resumed without repeating them.
+    os.environ[_CACHE_DIR_ENV_VAR] = os.path.abspath(
+        os.path.join(base_dir, CACHE_DIRNAME)
+    )
+
     target_raw_materials = os.path.join(base_dir, "raw_materials")
     if os.path.abspath(target_raw_materials) != os.path.abspath(args.raw_materials_dir):
-        if os.path.exists(target_raw_materials):
-            shutil.rmtree(target_raw_materials)
-        shutil.copytree(args.raw_materials_dir, target_raw_materials)
+        # Replace the copy only if the source changed, so a resumed run does
+        # not touch it; changed materials are then detected by the stages.
+        if hash_path(target_raw_materials) != hash_path(args.raw_materials_dir):
+            if os.path.exists(target_raw_materials):
+                shutil.rmtree(target_raw_materials)
+            shutil.copytree(args.raw_materials_dir, target_raw_materials)
 
     if not args.use_plotting:
         has_figures = False
@@ -313,7 +377,7 @@ def main():
 
     if args.use_plotting:
         print(f"🚀 Starting Paper Generation (WITH PLOTTING) in {base_dir}")
-        write_single_paper(
+        ok = write_single_paper(
             base_dir=base_dir,
             latex_template_dir=args.latex_template_dir,
             idea_filename=args.idea_filename,
@@ -330,7 +394,7 @@ def main():
         print(
             f"🚀 Starting Paper Generation (WITHOUT PLOTTING), with figures stored in {provided_figures_dir}"
         )
-        write_single_paper(
+        ok = write_single_paper(
             base_dir=base_dir,
             latex_template_dir=args.latex_template_dir,
             idea_filename=args.idea_filename,
@@ -339,6 +403,46 @@ def main():
             reflection_model_name=args.reflection_model_name,
             research_cutoff=args.research_cutoff,
         )
+
+    if ok:
+        return
+    resume_command = _resume_command(sys.argv, base_dir)
+    stage = interrupted_stage(base_dir)
+    if stage is not None:
+        print(
+            f"\nThe run stopped during the '{stage}' stage because the model "
+            "backend reported a usage limit. Completed work is saved in "
+            f"{base_dir}. When the limit resets, resume with:\n\n  {resume_command}\n",
+            file=sys.stderr,
+        )
+        sys.exit(3)
+    print(
+        f"\nThe run failed (see {os.path.join(base_dir, 'run_state.json')}). "
+        f"After fixing the cause, resume with:\n\n  {resume_command}\n",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+
+def _resume_command(argv, base_dir) -> str:
+    """The command line that resumes this run: the same arguments, without
+    --restart/--restart-from, and with --output_dir pointing at base_dir."""
+    args, skip = [], False
+    for i, arg in enumerate(argv[1:]):
+        if skip:
+            skip = False
+            continue
+        if arg == "--restart" or arg.startswith(("--restart-from=", "--restart_from=")):
+            continue
+        if arg in ("--restart-from", "--restart_from"):
+            skip = True
+            continue
+        args.append(arg)
+    if not any(a == "--output_dir" or a.startswith("--output_dir=") for a in args):
+        args += ["--output_dir", base_dir]
+    program = argv[0]
+    prefix = [sys.executable, program] if program.endswith(".py") else [program]
+    return shlex.join(prefix + args)
 
 
 if __name__ == "__main__":

@@ -118,6 +118,13 @@ python paper_writing_cli.py \
 *   `--writer_model_name`: LLM for writer and literature agents.
 *   `--reflection_model_name`: LLM for reflection agents.
 *   `--backend`: LLM backend for every model call (`gemini` or `openai`). By default it is chosen per model name: names containing `gpt`, `o1` or `o3` go to OpenAI, everything else to Gemini. Can also be set with the `PAPER_ORCHESTRA_BACKEND` environment variable.
+*   `--restart`: Start over in an existing `--output_dir`, discarding its recorded progress and cached model calls.
+*   `--restart-from <stage>`: Rerun from one stage on with fresh model calls, keeping the earlier stages. Stages, in order: `outline`, `literature`, `plotting`, `section_writing`, `refinement`, `compile`.
+
+### Resuming a run
+A run records its progress in `<output_dir>/run_state.json` and caches every model call in `<output_dir>/.llm_cache/`. Re-running the same command with the same `--output_dir` resumes it: finished stages whose inputs are unchanged are skipped, and the interrupted stage replays its completed model calls from the cache instead of calling the model again. A stage is rerun (with every stage after it) when its inputs change: the raw materials, the template, a model name, the backend, or the agent and prompt code it uses. A resumed run keeps its original `--research_cutoff` unless you pass one.
+
+Each stage is retried up to three times on errors. If the model backend reports a usage limit, the run stops instead of retrying, exits with status 3 and prints the command that resumes it; other failures exit with status 1.
 
 ### Interactive Demo
 

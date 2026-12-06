@@ -119,14 +119,14 @@ Each agent swaps `types.Part` construction and `call_gemini_*` for `LLMRequest` 
 
 Two layers, so a run can stop at any point and continue:
 
-- **Stage manifest.** `run_state.json` in the output directory records each stage (outline, literature, plotting, section writing, refinement, compile) with its status, output files and a hash of its inputs. On start, a stage whose outputs exist and whose input hash matches is skipped. `write_single_paper` no longer wipes `latex_writeup/`.
-- **Call cache.** The shared backend wrapper stores each successful response on disk under the output directory, keyed by a hash of backend, model and full request. Re-running a half-finished stage replays its completed calls instantly, which gives per-figure, per-search-query and per-refinement-iteration resume without restructuring those agents.
+- **Stage manifest.** `run_state.json` in the output directory records each stage (outline, literature, plotting, section writing, refinement, compile) with its status, output files and a hash of its inputs (input files, models, resolved backends, settings, and the source of the stage's agent and prompt modules). On start, a stage whose outputs exist unchanged and whose input hash matches is skipped; once a stage runs, every later stage runs too. `write_single_paper` no longer wipes `latex_writeup/`; the section-writing stage owns and rebuilds it. (Implemented in `methods/pipeline.py`, `methods/run_state.py`.)
+- **Call cache.** `utils.llm.generate`/`generate_image` store each successful raw response on disk under `<output_dir>/.llm_cache` (when `PAPER_ORCHESTRA_CACHE_DIR` is set, which the CLI does), keyed by a hash of backend, model and full request content plus an occurrence number, so requests a run deliberately repeats (the review ensemble, discovery retries) stay distinct and replay in order. Re-running a half-finished stage replays its completed calls instantly, which gives per-figure, per-search-query and per-refinement-iteration resume without restructuring those agents. For replay to hit, prompts must be identical across runs: literature and plotting results are ordered independently of thread timing, Semantic Scholar lookups are cached alongside, and pdfTeX timestamps are pinned per run.
 
 Behavior:
 
-- Re-running the same command with an existing `--output_dir` resumes by default; `--restart` clears state, and `--restart-from <stage>` reruns from one stage on.
-- Hitting a usage limit or timeout stops the run cleanly with the resume command printed, instead of retrying the whole pipeline.
-- The whole-pipeline retry loop is replaced by per-stage retries.
+- Re-running the same command with an existing `--output_dir` resumes by default; `--restart` clears state and cache, and `--restart-from <stage>` reruns from one stage on with fresh calls (it clears the cache; earlier stages are kept).
+- A `UsageLimitError` from a backend stops the run cleanly (exit status 3) with the resume command printed, instead of retrying. Timeouts are left to the agent backends to map onto it.
+- The whole-pipeline retry loop is replaced by per-stage retries (3 attempts).
 
 ### 6. Prompt revision
 

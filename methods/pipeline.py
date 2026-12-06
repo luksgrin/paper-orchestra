@@ -1,0 +1,677 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The single-paper pipeline as resumable stages.
+
+``write_single_paper`` in methods/paper_writer.py and
+methods/paper_writer_with_plotting.py both run ``run_paper``. Stages, in
+order: outline, literature, plotting (only with plotting), section_writing,
+refinement, compile.
+
+Progress is recorded in ``<base_dir>/run_state.json``::
+
+    {
+      "version": 1,
+      "status": "running" | "done" | "failed" | "interrupted",
+      "created_at": <epoch>, "updated_at": <epoch>,
+      "source_date_epoch": <int>,       # fixed PDF timestamps, see below
+      "config": {...},                  # the arguments of the run
+      "stages": {
+        "<stage>": {
+          "status": "pending" | "running" | "done" | "failed" | "interrupted",
+          "input_hash": "<sha256>",     # see below
+          "inputs": {"<label>": "<short hash or value>", ...},
+          "outputs": {"<path relative to base_dir>": "<sha256>", ...},
+          "attempts": <int>, "started_at": ..., "finished_at": ...,
+          "duration_sec": ..., "error": "<last error, if any>"
+        }, ...
+      }
+    }
+
+A stage is skipped when its record is ``done``, its input hash matches, its
+recorded output files still exist with the recorded content, and no earlier
+stage ran in this invocation; once any stage runs, every later stage runs
+too (with the call cache on, re-running a stage whose inputs did not change
+costs no model calls). The input hash covers the stage's input files (by
+content), the model names, the backend each model resolves to, other
+settings it uses, and the source of the agent and prompt modules it runs,
+so editing a prompt reruns its stage and everything after it.
+
+Each stage is attempted up to ``MAX_STAGE_ATTEMPTS`` times. A
+``UsageLimitError`` (raised, or swallowed by an agent) is never retried: the
+stage is marked ``interrupted`` and the run stops so it can be resumed.
+
+The run also sets ``SOURCE_DATE_EPOCH``/``FORCE_SOURCE_DATE`` (unless already
+set) to a timestamp fixed at the run's creation, so that pdfTeX writes the
+same bytes for the same source on every attempt; otherwise the PDFs sent to
+the refinement model would differ on resume and miss the call cache.
+"""
+
+import hashlib
+import json
+import os
+import os.path as osp
+import shutil
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from typing import Callable, Dict, List, Optional
+
+from methods.agents.content_refinement_agent import ContentRefinementAgent
+from methods.agents.literature_review_agent import (
+    DISCOVERY_MODEL_NAME,
+    HybridLiteratureAgent,
+)
+from methods.agents.outline_agent import OutlineAgent
+from methods.agents.plotting_agent import PlottingAgent
+from methods.agents.section_writing_agent import SectionWritingAgent
+from methods.run_state import (  # noqa: F401  (re-exported for callers)
+    ALL_STAGES,
+    CACHE_DIRNAME,
+    STATE_FILENAME,
+    RunState,
+    hash_path,
+    interrupted_stage,
+    load_state,
+    reset_run,
+)
+from utils import llm
+
+MAX_STAGE_ATTEMPTS = 3
+_SDE_OWNER_VAR = "_PAPER_ORCHESTRA_SET_SOURCE_DATE_EPOCH"
+
+REPO_ROOT = osp.dirname(osp.dirname(osp.abspath(__file__)))
+
+# Source files whose text (prompts and the agent code that builds the
+# prompts) feeds each stage's input hash.
+STAGE_SOURCES = {
+    "outline": [
+        "methods/agents/outline_agent.py",
+        "methods/prompts/outline_agent.py",
+    ],
+    "literature": [
+        "methods/agents/literature_review_agent.py",
+        "methods/prompts/literature_review_agent.py",
+    ],
+    "plotting": [
+        "methods/agents/plotting_agent.py",
+        "utils/paper_banana_utils.py",
+    ],
+    "section_writing": [
+        "methods/agents/section_writing_agent.py",
+        "methods/prompts/section_writing_agent.py",
+    ],
+    "refinement": [
+        "methods/agents/content_refinement_agent.py",
+        "methods/prompts/content_refinement_agent.py",
+        "autoraters/agent_review.py",
+    ],
+    "compile": [],
+}
+
+
+def stages_for(use_plotting: bool) -> List[str]:
+    return [s for s in ALL_STAGES if use_plotting or s != "plotting"]
+
+
+@dataclass
+class PaperConfig:
+    base_dir: str
+    latex_template_dir: str
+    idea_filename: str = "idea_dense.md"
+    experimental_log_filename: str = "experimental_log.md"
+    writer_model_name: str = "gemini-3.1-pro-preview"
+    reflection_model_name: str = "gemini-3.1-pro-preview"
+    research_cutoff: str = "2024-11"
+    use_plotting: bool = False
+    plotting_model_name: str = "gemini-3.1-pro-preview"
+    image_model_name: str = "gemini-3-pro-image-preview"
+    plotting_max_critic_rounds: int = 3
+    max_reflections: int = 3
+
+
+# --- hashing ---------------------------------------------------------------
+
+
+def _source_hash(rel_paths: List[str]) -> Dict[str, Optional[str]]:
+    return {rel: hash_path(osp.join(REPO_ROOT, rel)) for rel in rel_paths}
+
+
+def _digest(material: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(material, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+# --- the stages --------------------------------------------------------------
+
+
+@dataclass
+class Stage:
+    name: str
+    inputs: Callable[[], dict]  # label -> path (hashed) or value
+    outputs: Callable[[], List[str]]  # files relative to base_dir
+    run: Callable[[], None]
+    path_inputs: List[str] = field(default_factory=list)  # labels that are paths
+
+
+class PaperPipeline:
+    def __init__(self, config: PaperConfig):
+        self.config = config
+        c = config
+        self.base_dir = c.base_dir
+        self.materials_dir = osp.join(c.base_dir, "raw_materials")
+        self.latex_writeup_dir = osp.join(c.base_dir, "latex_writeup")
+        self.figures_dir = osp.join(self.latex_writeup_dir, "figures")
+        self.lit_dir = osp.join(c.base_dir, "literature_agent_output")
+        self.refinement_dir = osp.join(c.base_dir, "content_refinement_workdir")
+        self.idea_path = osp.join(self.materials_dir, c.idea_filename)
+        self.log_path = osp.join(self.materials_dir, c.experimental_log_filename)
+        self.template_tex = osp.join(c.latex_template_dir, "template.tex")
+        self.guidelines = osp.join(c.latex_template_dir, "guidelines.md")
+        self.outline_v0 = osp.join(c.base_dir, "outline_v0.json")
+        self.outline_path = osp.join(c.base_dir, "outline.json")
+        self.plotting_results = osp.join(c.base_dir, "plotting_results.json")
+        self.raw_draft = osp.join(self.latex_writeup_dir, "raw_draft_paper.tex")
+        self.refined_pdf = osp.join(self.refinement_dir, "final_refined_paper.pdf")
+        self.final_pdf = osp.join(c.base_dir, "final_paper.pdf")
+
+    # -- checks -------------------------------------------------------------
+
+    def check_inputs(self) -> None:
+        c = self.config
+        assert osp.exists(
+            self.materials_dir
+        ), f"Please make sure '{self.materials_dir}' exists!"
+        assert osp.exists(
+            self.guidelines
+        ), f"No guidelines file detected at '{self.guidelines}'!"
+        assert osp.exists(
+            self.template_tex
+        ), f"No template file detected at '{self.template_tex}'!"
+        assert osp.exists(self.idea_path), f"No idea file detected at '{self.idea_path}'!"
+        assert osp.exists(
+            self.log_path
+        ), f"No experimental log file detected at '{self.log_path}'!"
+
+    @staticmethod
+    def _backend(model: str) -> str:
+        return llm.resolve_backend_name(model)
+
+    # -- stage definitions ----------------------------------------------------
+
+    def stages(self) -> List[Stage]:
+        c = self.config
+        lit_files = [
+            "outline_v1.json",
+            "updated_template.tex",
+            "references.bib",
+            "citation_map.json",
+        ]
+        stages = [
+            Stage(
+                "outline",
+                inputs=lambda: {
+                    "idea": self.idea_path,
+                    "experimental_log": self.log_path,
+                    "template": self.template_tex,
+                    "guidelines": self.guidelines,
+                    "model": c.writer_model_name,
+                    "backend": self._backend(c.writer_model_name),
+                    "research_cutoff": c.research_cutoff,
+                },
+                path_inputs=["idea", "experimental_log", "template", "guidelines"],
+                outputs=lambda: ["outline_v0.json"],
+                run=self.run_outline,
+            ),
+            Stage(
+                "literature",
+                inputs=lambda: {
+                    "outline": self.outline_v0,
+                    "idea": self.idea_path,
+                    "experimental_log": self.log_path,
+                    "template": self.template_tex,
+                    "guidelines": self.guidelines,
+                    "model": c.writer_model_name,
+                    "backend": self._backend(c.writer_model_name),
+                    "discovery_model": DISCOVERY_MODEL_NAME,
+                    "discovery_backend": self._backend(DISCOVERY_MODEL_NAME),
+                    "research_cutoff": c.research_cutoff,
+                },
+                path_inputs=[
+                    "outline",
+                    "idea",
+                    "experimental_log",
+                    "template",
+                    "guidelines",
+                ],
+                outputs=lambda: ["outline.json"]
+                + [osp.join("literature_agent_output", f) for f in lit_files],
+                run=self.run_literature,
+            ),
+        ]
+        if c.use_plotting:
+            stages.append(
+                Stage(
+                    "plotting",
+                    inputs=lambda: {
+                        "outline": self.outline_v0,
+                        "raw_materials": self.materials_dir,
+                        "model": c.plotting_model_name,
+                        "backend": self._backend(c.plotting_model_name),
+                        "image_model": c.image_model_name,
+                        "image_backend": self._backend(c.image_model_name),
+                        "max_critic_rounds": c.plotting_max_critic_rounds,
+                    },
+                    path_inputs=["outline", "raw_materials"],
+                    outputs=self.plotting_outputs,
+                    run=self.run_plotting,
+                )
+            )
+        figure_inputs = (
+            {"plotting_results": self.plotting_results, "plots": osp.join(self.base_dir, "figures")}
+            if c.use_plotting
+            else {"raw_figures": osp.join(self.materials_dir, "figures")}
+        )
+        stages += [
+            Stage(
+                "section_writing",
+                inputs=lambda: {
+                    "literature_output": self.lit_dir,
+                    "template_dir": c.latex_template_dir,
+                    "idea": self.idea_path,
+                    "experimental_log": self.log_path,
+                    **figure_inputs,
+                    "model": c.writer_model_name,
+                    "backend": self._backend(c.writer_model_name),
+                    "use_plotting": c.use_plotting,
+                },
+                path_inputs=[
+                    "literature_output",
+                    "template_dir",
+                    "idea",
+                    "experimental_log",
+                    *figure_inputs,
+                ],
+                outputs=lambda: [osp.join("latex_writeup", "raw_draft_paper.tex")],
+                run=self.run_section_writing,
+            ),
+            Stage(
+                "refinement",
+                inputs=lambda: {
+                    "latex_writeup": self.latex_writeup_dir,
+                    "experimental_log": self.log_path,
+                    "citation_map": osp.join(self.lit_dir, "citation_map.json"),
+                    "model": c.reflection_model_name,
+                    "backend": self._backend(c.reflection_model_name),
+                    "max_reflections": c.max_reflections,
+                },
+                path_inputs=["latex_writeup", "experimental_log", "citation_map"],
+                outputs=lambda: [
+                    osp.join("content_refinement_workdir", "final_refined_paper.pdf"),
+                    osp.join("content_refinement_workdir", "final_refined_paper.tex"),
+                ],
+                run=self.run_refinement,
+            ),
+            Stage(
+                "compile",
+                inputs=lambda: {"refined_pdf": self.refined_pdf},
+                path_inputs=["refined_pdf"],
+                outputs=lambda: ["final_paper.pdf"],
+                run=self.run_compile,
+            ),
+        ]
+        return stages
+
+    def plotting_outputs(self) -> List[str]:
+        outputs = ["plotting_results.json"]
+        try:
+            with open(self.plotting_results, "r", encoding="utf-8") as f:
+                results = json.load(f)
+            outputs += [r["image_path"] for r in results if r.get("image_path")]
+        except (OSError, ValueError):
+            pass
+        return outputs
+
+    # -- stage bodies ---------------------------------------------------------
+
+    def run_outline(self) -> None:
+        c = self.config
+        OutlineAgent(model_name=c.writer_model_name, cutoff_date=c.research_cutoff).run(
+            idea_file=self.idea_path,
+            experimental_log_file=self.log_path,
+            latex_template_file=self.template_tex,
+            conference_guidelines_file=self.guidelines,
+            output_filepath=self.outline_v0,
+        )
+        # outline.json is what users and the frontend look at; the literature
+        # stage replaces it with the version carrying citation candidates.
+        shutil.copy(self.outline_v0, self.outline_path)
+
+    def run_literature(self) -> None:
+        c = self.config
+        print("[DEBUG] Starting run_literature_agent")
+        HybridLiteratureAgent(
+            idea_path=self.idea_path,
+            experimental_log_path=self.log_path,
+            latex_template_path=self.template_tex,
+            conference_guidelines_path=self.guidelines,
+            output_dir=self.lit_dir,
+            model_name=c.writer_model_name,
+            max_workers=3,
+        ).run(outline_path=self.outline_v0, cutoff_date=c.research_cutoff)
+        shutil.copy(osp.join(self.lit_dir, "outline_v1.json"), self.outline_path)
+        print("[DEBUG] Finished run_literature_agent")
+
+    def run_plotting(self) -> None:
+        c = self.config
+        print("[DEBUG] Starting run_plotting_agent")
+        PlottingAgent(
+            model_name=c.plotting_model_name,
+            image_model_name=c.image_model_name,
+            max_critic_rounds=c.plotting_max_critic_rounds,
+        ).run(
+            outline_json_path=self.outline_v0,
+            raw_materials_dir=self.materials_dir,
+            output_filepath=self.plotting_results,
+        )
+        print("[DEBUG] Finished run_plotting_agent")
+
+    def _assemble_latex_writeup(self) -> None:
+        """Builds latex_writeup/ from the template, the figures and the
+        literature outputs (it is owned by this stage, so rebuilt from
+        scratch each time the stage runs)."""
+        c = self.config
+        if osp.exists(self.latex_writeup_dir):
+            shutil.rmtree(self.latex_writeup_dir)
+        shutil.copytree(c.latex_template_dir, self.latex_writeup_dir)
+
+        if c.use_plotting:
+            os.makedirs(self.figures_dir, exist_ok=True)
+            with open(self.plotting_results, "r", encoding="utf-8") as f:
+                plot_results = json.load(f)
+            figures_info = []
+            for plot_obj in plot_results:
+                if "image_path" in plot_obj:
+                    src_plot = osp.join(self.base_dir, plot_obj["image_path"])
+                    dst_plot = osp.join(self.latex_writeup_dir, plot_obj["image_path"])
+                    if osp.exists(src_plot):
+                        os.makedirs(osp.dirname(dst_plot), exist_ok=True)
+                        shutil.copy(src_plot, dst_plot)
+                        figures_info.append(
+                            {
+                                "name": osp.basename(dst_plot),
+                                "caption": plot_obj.get("caption", ""),
+                            }
+                        )
+            with open(osp.join(self.figures_dir, "info.json"), "w") as f:
+                json.dump(figures_info, f, indent=4)
+        else:
+            raw_figures = osp.join(self.materials_dir, "figures")
+            if osp.exists(raw_figures):
+                shutil.copytree(raw_figures, self.figures_dir, dirs_exist_ok=True)
+
+        shutil.copy(
+            osp.join(self.lit_dir, "updated_template.tex"),
+            osp.join(self.latex_writeup_dir, "template.tex"),
+        )
+        shutil.copy(
+            osp.join(self.lit_dir, "references.bib"),
+            osp.join(self.latex_writeup_dir, "references.bib"),
+        )
+
+    def run_section_writing(self) -> None:
+        c = self.config
+        self._assemble_latex_writeup()
+        SectionWritingAgent(
+            outline_path=osp.join(self.lit_dir, "outline_v1.json"),
+            template_path=osp.join(self.latex_writeup_dir, "template.tex"),
+            idea_path=self.idea_path,
+            experimental_log_path=self.log_path,
+            citation_map_path=osp.join(self.lit_dir, "citation_map.json"),
+            figures_info_path=osp.join(self.figures_dir, "info.json"),
+            guidelines_path=osp.join(self.latex_writeup_dir, "guidelines.md"),
+            model_name=c.writer_model_name,
+        ).run(output_path=self.raw_draft)
+
+    def run_refinement(self) -> None:
+        c = self.config
+        if osp.exists(self.refinement_dir):
+            shutil.rmtree(self.refinement_dir)
+        os.makedirs(self.refinement_dir, exist_ok=True)
+        shutil.copytree(self.latex_writeup_dir, self.refinement_dir, dirs_exist_ok=True)
+        output_pdf = ContentRefinementAgent(
+            experimental_log_path=self.log_path,
+            citation_map_path=osp.join(self.lit_dir, "citation_map.json"),
+            guidelines_path=osp.join(self.latex_writeup_dir, "guidelines.md"),
+            model_name=c.reflection_model_name,
+            max_reflections=c.max_reflections,
+            work_dir=self.refinement_dir,
+        ).run(texfile_path=self.raw_draft)
+        assert osp.exists(
+            output_pdf
+        ), f"Content Refinement Agent failed to produce final PDF at {output_pdf}!"
+
+    def run_compile(self) -> None:
+        print(f" >> Copying final PDF from  {self.refined_pdf} to {self.final_pdf}...\n")
+        shutil.copy(self.refined_pdf, self.final_pdf)
+        print(" >> Final PDF saved to:\n", self.final_pdf)
+
+
+# --- the runner ----------------------------------------------------------------
+
+
+def _stage_inputs(stage: Stage) -> tuple:
+    raw = stage.inputs()
+    material, summary = {}, {}
+    for label, value in raw.items():
+        if label in stage.path_inputs:
+            h = hash_path(value)
+            material[label] = h
+            summary[label] = h[:12] if h else None
+        else:
+            material[label] = value
+            summary[label] = value
+    material["sources"] = _source_hash(STAGE_SOURCES[stage.name])
+    return _digest(material), summary
+
+
+def _output_hashes(base_dir: str, rel_paths: List[str]) -> Dict[str, Optional[str]]:
+    return {rel: hash_path(osp.join(base_dir, rel)) for rel in rel_paths}
+
+
+def _can_skip(state: RunState, stage: Stage, input_hash: str) -> bool:
+    record = state.stage(stage.name)
+    if record.get("status") != "done" or record.get("input_hash") != input_hash:
+        return False
+    recorded = record.get("outputs") or {}
+    if not recorded:
+        return False
+    current = _output_hashes(state.base_dir, list(recorded))
+    return all(h is not None for h in current.values()) and current == recorded
+
+
+def _run_stage(state: RunState, stage: Stage, input_hash: str, summary: dict) -> str:
+    """Runs one stage with retries. Returns its final status."""
+    attempts = state.stage(stage.name).get("attempts", 0)
+    for attempt in range(1, MAX_STAGE_ATTEMPTS + 1):
+        started = time.time()
+        state.update_stage(
+            stage.name,
+            status="running",
+            input_hash=input_hash,
+            inputs=summary,
+            outputs={},
+            attempts=attempts + attempt,
+            started_at=started,
+            finished_at=None,
+            error=None,
+        )
+        print(f"\n=== Stage '{stage.name}' (attempt {attempt}/{MAX_STAGE_ATTEMPTS}) ===")
+        error = None
+        try:
+            stage.run()
+        except llm.UsageLimitError as e:
+            error = e
+        except Exception as e:
+            error = e
+            print(f"[Stage {stage.name}] EXCEPTION:")
+            print(traceback.format_exc())
+        except BaseException as e:  # Ctrl-C and friends: record, then stop.
+            state.update_stage(
+                stage.name, status="interrupted", error=repr(e), finished_at=time.time()
+            )
+            raise
+
+        finished = time.time()
+        limit = llm.usage_limit_error()
+        if limit is not None:
+            state.update_stage(
+                stage.name,
+                status="interrupted",
+                error=f"Usage limit: {limit}",
+                finished_at=finished,
+                duration_sec=finished - started,
+            )
+            print(f"[Stage {stage.name}] Stopped: usage limit reached ({limit}).")
+            return "interrupted"
+
+        if error is None:
+            outputs = _output_hashes(state.base_dir, stage.outputs())
+            missing = [rel for rel, h in outputs.items() if h is None]
+            if not missing:
+                state.update_stage(
+                    stage.name,
+                    status="done",
+                    outputs=outputs,
+                    finished_at=finished,
+                    duration_sec=finished - started,
+                )
+                return "done"
+            error = RuntimeError(f"stage outputs missing: {', '.join(missing)}")
+            print(f"[Stage {stage.name}] {error}")
+
+        state.update_stage(
+            stage.name,
+            status="failed",
+            error=f"{type(error).__name__}: {error}",
+            finished_at=finished,
+            duration_sec=finished - started,
+        )
+        if attempt < MAX_STAGE_ATTEMPTS:
+            print(f"[Stage {stage.name}] Trying the stage again...")
+    print(f"Stage '{stage.name}' failed after {MAX_STAGE_ATTEMPTS} attempts. Stop here.")
+    return "failed"
+
+
+def _prepare_run_dir(base_dir: str) -> RunState:
+    state = RunState.load(base_dir)
+    if state is None:
+        # Fresh run (or an output dir from before run_state.json existed):
+        # start clean, as the pipeline always did.
+        for name in ("latex_writeup",):
+            if osp.isdir(osp.join(base_dir, name)):
+                shutil.rmtree(osp.join(base_dir, name))
+        if osp.exists(osp.join(base_dir, "final_paper.pdf")):
+            os.remove(osp.join(base_dir, "final_paper.pdf"))
+        os.makedirs(base_dir, exist_ok=True)
+        state = RunState.create(base_dir)
+    else:
+        print(f"Resuming the run recorded in {state.path}")
+    return state
+
+
+def run_paper(config: PaperConfig) -> bool:
+    """Runs (or resumes) the pipeline for one paper. True on success.
+
+    Returns False when a stage fails after its retries or the run stops on a
+    usage limit; run_state.json then says which (status "failed" or
+    "interrupted") and the run can be resumed by calling this again.
+    """
+    llm.reset_usage_limit()
+    llm.cache.start_session()
+    state = _prepare_run_dir(config.base_dir)
+    # Respect a SOURCE_DATE_EPOCH the user set; otherwise use this run's.
+    if os.environ.get(_SDE_OWNER_VAR) == "1" or "SOURCE_DATE_EPOCH" not in os.environ:
+        os.environ["SOURCE_DATE_EPOCH"] = str(state.data["source_date_epoch"])
+        os.environ["FORCE_SOURCE_DATE"] = "1"
+        os.environ[_SDE_OWNER_VAR] = "1"
+
+    pipeline = PaperPipeline(config)
+    names = stages_for(config.use_plotting)
+    state.data["config"] = asdict(config)
+    # Drop records of stages this configuration does not have (e.g. plotting
+    # from an earlier run with plotting enabled).
+    state.data["stages"] = {
+        n: state.data["stages"][n] for n in names if n in state.data["stages"]
+    }
+    state.update(status="running")
+
+    try:
+        pipeline.check_inputs()
+    except AssertionError as e:
+        print(f"EXCEPTION in perform_writeup: {e}")
+        state.update(status="failed", error=str(e))
+        return False
+
+    run_start = time.time()
+    stages = {s.name: s for s in pipeline.stages()}
+    order = [n for n in names if n in stages]
+    rerun_from_here = False
+    i = 0
+    while i < len(order):
+        # literature and plotting both depend only on the outline: run them
+        # side by side, as the pipeline always did.
+        group = [order[i]]
+        if order[i] == "literature" and i + 1 < len(order) and order[i + 1] == "plotting":
+            group.append("plotting")
+
+        to_run = []
+        for name in group:
+            stage = stages[name]
+            input_hash, summary = _stage_inputs(stage)
+            if not rerun_from_here and _can_skip(state, stage, input_hash):
+                print(f"=== Stage '{name}': up to date, skipped ===")
+                continue
+            to_run.append((stage, input_hash, summary))
+
+        if to_run:
+            rerun_from_here = True
+            if len(to_run) == 1:
+                statuses = [_run_stage(state, *to_run[0])]
+            else:
+                with ThreadPoolExecutor(max_workers=len(to_run)) as executor:
+                    futures = [executor.submit(_run_stage, state, *args) for args in to_run]
+                    statuses = [f.result() for f in futures]
+            if "interrupted" in statuses:
+                state.update(status="interrupted")
+                return False
+            if "failed" in statuses:
+                state.update(status="failed")
+                return False
+        i += len(group)
+
+    _write_time_breakdown(config.base_dir, state, order, run_start)
+    state.update(status="done")
+    return True
+
+
+def _write_time_breakdown(base_dir: str, state: RunState, order, run_start) -> None:
+    time_log = {"Start_Time_Absolute": run_start}
+    for name in order:
+        time_log[name] = state.stage(name).get("duration_sec")
+    time_log["Total_Time_Span"] = time.time() - run_start
+    with open(osp.join(base_dir, "time_breakdown.json"), "w") as f:
+        json.dump(time_log, f, indent=4)

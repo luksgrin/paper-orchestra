@@ -14,23 +14,55 @@
 
 """The entry points agents call: ``generate``, ``generate_image``, ``supports``.
 
-A later caching/retry wrapper belongs here, around ``backend.generate``:
-everything that identifies a call (backend name, model, request) is
-available in ``generate`` before the backend is invoked.
+Both entry points consult the on-disk call cache (``utils.llm.cache``) when
+``PAPER_ORCHESTRA_CACHE_DIR`` is set, and both stop the run cleanly on a
+``UsageLimitError``: after the first one, every later call fails fast.
 """
 
 import base64
 import os
+import threading
 from typing import Any, Dict, Optional
 
+from utils.llm import cache
+from utils.llm.parsers import parse_gemini_json_results
 from utils.llm.registry import get_backend, resolve_backend_name
+from utils.llm.retry import parse_response
 from utils.llm.types import (
     CAP_IMAGE_GEN,
     Backend,
     CapabilityError,
     ImageRequest,
     LLMRequest,
+    UsageLimitError,
 )
+
+_usage_limit_lock = threading.Lock()
+_usage_limit_error: Optional[UsageLimitError] = None
+
+
+def _record_usage_limit(error: UsageLimitError) -> None:
+    global _usage_limit_error
+    with _usage_limit_lock:
+        if _usage_limit_error is None:
+            _usage_limit_error = error
+
+
+def _raise_if_usage_limited() -> None:
+    error = _usage_limit_error
+    if error is not None:
+        raise UsageLimitError(f"Usage limit reached earlier in this run: {error}")
+
+
+def usage_limit_error() -> Optional[UsageLimitError]:
+    """The first UsageLimitError raised in this process since the last reset."""
+    return _usage_limit_error
+
+
+def reset_usage_limit() -> None:
+    global _usage_limit_error
+    with _usage_limit_lock:
+        _usage_limit_error = None
 
 
 def resolve_backend(model: str, backend: Optional[str] = None) -> Backend:
@@ -69,7 +101,32 @@ def generate(
     """
     backend_impl = resolve_backend(model, backend)
     check_capabilities(backend_impl, request)
-    return backend_impl.generate(request, model)
+    _raise_if_usage_limited()
+
+    use_cache = cache.cache_dir() is not None
+    if use_cache:
+        fingerprint = cache.request_fingerprint(backend_impl.name, model, request)
+        key = cache.fingerprint_key(fingerprint)
+        occurrence = cache.next_occurrence(key)
+        entry = cache.read_entry(key, occurrence)
+        if entry is not None:
+            default_parser = getattr(
+                backend_impl, "default_parser", parse_gemini_json_results
+            )
+            try:
+                return parse_response(entry["response"], request, default_parser)
+            except AssertionError:
+                pass  # The parser now rejects it: call the model again.
+
+    try:
+        result = backend_impl.generate(request, model)
+    except UsageLimitError as e:
+        _record_usage_limit(e)
+        raise
+
+    if use_cache and result.get("raw_response") is not None:
+        cache.write_entry(key, occurrence, fingerprint, result["raw_response"])
+    return result
 
 
 def generate_image(
@@ -104,7 +161,26 @@ def generate_image(
         base_interval_sec=base_interval_sec,
         extra_config=dict(extra_config or {}),
     )
-    img_base64 = backend_impl.generate_image(request, model)
+    _raise_if_usage_limited()
+
+    img_base64 = None
+    use_cache = cache.cache_dir() is not None
+    if use_cache:
+        fingerprint = cache.image_request_fingerprint(backend_impl.name, model, request)
+        key = cache.fingerprint_key(fingerprint)
+        occurrence = cache.next_occurrence(key)
+        entry = cache.read_entry(key, occurrence)
+        if entry is not None:
+            img_base64 = entry["response"]
+
+    if img_base64 is None:
+        try:
+            img_base64 = backend_impl.generate_image(request, model)
+        except UsageLimitError as e:
+            _record_usage_limit(e)
+            raise
+        if use_cache and img_base64:
+            cache.write_entry(key, occurrence, fingerprint, img_base64)
 
     if img_base64 and save_path:
         try:
