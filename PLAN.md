@@ -1,0 +1,179 @@
+# Plan: run PaperOrchestra through a coding-agent session
+
+Fork: `luksgrin/paper-orchestra`. All work lands in the fork through pull requests against its `main`; nothing is contributed back to `google-research/paper-orchestra`.
+
+## Goal
+
+Run the full paper-writing pipeline with no LLM API key, by routing every model call through a headless coding-agent CLI (Claude Code, Codex or opencode) that the user is already logged in to. The existing Gemini and OpenAI API paths keep working unchanged for anyone who has keys.
+
+Success means this command produces a compiled PDF on a machine with no `GEMINI_API_KEY`, `OPENAI_API_KEY` or Vertex settings:
+
+```bash
+uvx --from . paper-orchestra \
+  --backend claude-code \
+  --raw_materials_dir <dir> --latex_template_dir templates/cvpr2025 \
+  --use_plotting true
+```
+
+## Decisions already made
+
+- **Stay in Python.** No Rust rewrite; the pipeline needs Python (matplotlib `exec`) and TeX at runtime regardless.
+- **Use uv for packaging and running.** `pyproject.toml` + `uv.lock`, optional extras, a console entry point.
+- **Adapter, not inversion.** The Python pipeline stays the orchestrator; the agent CLI is one more backend behind a provider interface.
+- **Figures are code-rendered unless an image key is explicitly configured.** Image generation runs only when the user sets an image-generation key at setup.
+- **Runs must be resumable.** An interrupted run continues from its intermediate files instead of starting over.
+- **Prompts get revised for current models.** One backend-neutral prompt set, checked against the models people use today, not only Gemini 3.1 Pro.
+- **Model-written plotting code runs in a subprocess** confined to a scratch directory.
+
+## Non-goals
+
+- Changing the pipeline stages or their order.
+- Maintaining a separate prompt set per model.
+- Making the coding agent the orchestrator (skills/subagents design).
+- Porting the autoraters in the first pass (they move to the interface, but are only tested on API backends).
+- Changing the Streamlit frontend beyond what the packaging split forces.
+
+## Current state
+
+| Area | Today | Problem for an agent backend |
+|---|---|---|
+| Call sites | Outline, literature, refinement and plotting agents call `call_gemini_with_contents` directly with `google.genai` `types.Part` | No seam to swap the backend |
+| Routing | `utils/llm_backend_utils.py` picks OpenAI if the model name contains `gpt`/`o1`/`o3`, else Gemini | A third backend cannot be registered |
+| Auth | Clients raise without an API key | Nothing can run keyless |
+| Search | Literature discovery uses Gemini Google Search grounding (`literature_review_agent.py:87`) | Gemini-only tool |
+| PDF and image input | Sent as inline bytes (`content_refinement_agent.py:295`, `call_gemini_with_images`) | Agent CLIs read files by path |
+| Diagrams | `generate_figure_visuals` sends every non-plot figure to `gemini-3-pro-image-preview` | Agents cannot generate images |
+| Resume | `write_single_paper` deletes `latex_writeup/` on start and reruns every stage; a failure retries the whole pipeline up to 3 times | A usage limit mid-run throws away all completed work |
+| Concurrency | 5–10 threads per stage, 4 processes per batch | CLI sessions are slow to start and rate-limited |
+| Packaging | Flat `requirements.txt` with 18 unpinned packages, including `streamlit` and both SDKs | Everything is installed for every use |
+
+## Design
+
+### 1. Provider interface (`utils/llm/`)
+
+One call shape for the whole codebase:
+
+```python
+@dataclass
+class Part:            # text | file path (pdf, image) with mime type
+    ...
+
+@dataclass
+class LLMRequest:
+    parts: list[Part]
+    system: str | None = None
+    temperature: float | None = None
+    web_search: bool = False      # replaces the Gemini google_search tool
+    parser: Callable[[str], Any]  # existing JSON / LaTeX parsers
+
+class Backend(Protocol):
+    name: str
+    capabilities: set[str]        # {"pdf", "image_in", "web_search", "image_gen"}
+    def generate(self, req: LLMRequest, model: str) -> dict: ...
+```
+
+- The return value keeps today's `{"raw_response", "parsed_response"}` shape so agent code changes stay mechanical.
+- Retry with backoff moves out of `gemini_utils`/`openai_utils` into one shared wrapper.
+- A registry resolves the backend from `--backend` (or `PAPER_ORCHESTRA_BACKEND`), falling back to today's model-name heuristic so existing commands behave the same.
+
+### 2. Backends
+
+| Backend | Transport | Files | Web search |
+|---|---|---|---|
+| `gemini` | existing SDK code, moved | inline bytes | Google Search grounding |
+| `openai` | existing SDK code, moved | base64 images; PDFs as extracted text (as today) | not supported (as today) |
+| `claude-code` | `claude -p`, one fresh session per call | read by path from a per-call temp dir | agent's own web search tool |
+| `codex` | `codex exec` | same | agent's own web search tool |
+| `opencode` | `opencode run` | same | depends on configured provider |
+
+Agent-CLI backends share one base class:
+
+- Writes the prompt and any attached files into a temp working directory and runs the CLI there, so the agent cannot touch the repo or the output directory.
+- Restricts tools to read-only file access plus web search when `web_search=True`; no shell, no edits.
+- Asks for machine-readable output where the CLI supports it, then applies the existing parsers. One repair retry on parse failure, sending the parser error back.
+- Applies a per-call timeout and a global concurrency semaphore (default 2, configurable).
+
+### 3. Agent migration
+
+Each agent swaps `types.Part` construction and `call_gemini_*` for `LLMRequest` + `backend.generate`. Order, smallest first:
+
+1. `outline_agent.py` (text only)
+2. `section_writing_agent.py` (already on `llm_backend_utils`; text + images)
+3. `content_refinement_agent.py` (PDF + page images)
+4. `literature_review_agent.py` (web search; Semantic Scholar verification is untouched)
+5. `plotting_agent.py` and `utils/paper_banana_utils.py`
+6. `autoraters/*`
+
+`utils/llm_backend_utils.py` becomes a thin shim over the new interface, then is removed once nothing imports it.
+
+### 4. Plotting without image generation
+
+- Add an explicit setting: `--image_backend` / `IMAGE_GEN_API_KEY`-style opt-in. Absent means no image generation.
+- When absent, `generate_figure_visuals` sends diagrams down a code path as well: the model writes matplotlib code for the diagram (boxes, arrows, labels), executed by the existing `execute_plot_code_worker`.
+- The diagram prompt needs a code-oriented variant; the critic loop is unchanged because it only looks at the rendered image.
+- The few-shot retrieval and styling steps stay as they are.
+- Compare matplotlib against TikZ for diagrams on the synthetic fixture. TikZ compiles with the TeX install the pipeline already needs and matches the paper's fonts; the cost is a compile step per critic round and more fragile model output. Pick one as the default after the comparison.
+- `execute_plot_code_worker` stops using in-process `exec`. Generated code runs in a child Python process whose working directory is a fresh scratch folder, with a timeout, a stripped environment (no API keys) and only the output image copied back.
+
+### 5. Resumable runs
+
+Two layers, so a run can stop at any point and continue:
+
+- **Stage manifest.** `run_state.json` in the output directory records each stage (outline, literature, plotting, section writing, refinement, compile) with its status, output files and a hash of its inputs. On start, a stage whose outputs exist and whose input hash matches is skipped. `write_single_paper` no longer wipes `latex_writeup/`.
+- **Call cache.** The shared backend wrapper stores each successful response on disk under the output directory, keyed by a hash of backend, model and full request. Re-running a half-finished stage replays its completed calls instantly, which gives per-figure, per-search-query and per-refinement-iteration resume without restructuring those agents.
+
+Behavior:
+
+- Re-running the same command with an existing `--output_dir` resumes by default; `--restart` clears state, and `--restart-from <stage>` reruns from one stage on.
+- Hitting a usage limit or timeout stops the run cleanly with the resume command printed, instead of retrying the whole pipeline.
+- The whole-pipeline retry loop is replaced by per-stage retries.
+
+### 6. Prompt revision
+
+The prompts in `methods/prompts/` and `autoraters/prompts/` were written for Gemini. Revise them once, after the backends work, so the same text behaves well across the backends' current default models (the current Claude, GPT and Gemini families).
+
+- **Audit.** Find Gemini-specific assumptions: system text passed as a leading user part, reliance on Google Search grounding phrasing, implicit output formats, instructions that assume inline PDF vision.
+- **Explicit output contracts.** Every prompt states its exact output format (JSON schema or a single fenced block) so the parsers do not depend on one model's habits. Use each backend's structured-output mode where it has one.
+- **Proper system/user split.** Move role and rules into `system`, and task inputs into clearly delimited user sections.
+- **Agent-CLI framing.** For agent backends, a short wrapper tells the agent it is answering a single request, must not edit files, and must return only the requested output.
+- **Measure, do not guess.** For each revised prompt, run the synthetic fixture on each backend and compare with the autoraters plus parse-failure rate and compile success. A revision is kept only if it does not regress the Gemini baseline.
+
+### 7. Packaging with uv
+
+- `pyproject.toml` with a `paper-orchestra` console script wrapping `paper_writing_cli.py`.
+- Core dependencies: only what an agent-backend text run imports.
+- Extras: `gemini` (`google-genai`), `openai` (`openai`), `frontend` (`streamlit`), `eval` (autorater-only packages), `all`.
+- SDK imports become lazy inside their backend modules so a missing extra raises a clear "install `paper-orchestra[gemini]`" error instead of an `ImportError` at startup.
+- Audit and drop unused or overlapping packages (`pyOpenSSL`, `joblib`, `thefuzz`, the three PDF libraries, `opencv-python`).
+- Commit `uv.lock`; keep `requirements.txt` generated from it for pip users.
+- README: replace the conda instructions with `uv sync` / `uvx`, keep the old path documented.
+
+## Phases
+
+| # | Deliverable | Verified by |
+|---|---|---|
+| 0 | Spike: confirm exact headless flags, output formats, tool restriction and file-reading behavior for `claude`, `codex`, `opencode` | One script per CLI that returns parsed JSON from a prompt with an attached PDF |
+| 1 | `pyproject.toml`, extras, lazy SDK imports, `uv.lock` | `uv sync` with no extras imports the CLI; existing Gemini run still works with `--extra gemini` |
+| 2 | Provider interface + `gemini`/`openai` backends; all agents and autoraters migrated | Unit tests with a fake backend; one Gemini run on the synthetic fixture matches pre-refactor behavior |
+| 3 | Resumable runs: stage manifest, call cache, `--restart` flags | Kill a fake-backend run at each stage; re-running finishes with no repeated calls |
+| 4 | `claude-code` backend | Text-only run on the fixture (`--use_plotting false`) with no API keys produces a PDF |
+| 5 | Web search and PDF/image input through the agent backend | Literature review returns verified citations; refinement loop completes |
+| 6 | Sandboxed plot execution; code-rendered diagrams (matplotlib vs TikZ comparison); image generation behind explicit opt-in | `--use_plotting true` keyless run produces all planned figures; generated code cannot write outside its scratch folder |
+| 7 | `codex` and `opencode` backends | Same end-to-end run on each |
+| 8 | Prompt revision | Autorater scores, parse-failure rate and compile success per backend, with no regression on Gemini |
+| 9 | README | Docs reviewed |
+
+Phases 1–3 do not depend on any agent CLI. Each phase lands as its own pull request in the fork.
+
+## Test data
+
+`tests/fixtures/synthetic_paper/` holds a fabricated paper ("WarmStart-KD", distillation for small ViTs): an idea file, an experimental log with three result tables, and one pre-rendered figure with `info.json`. The topic is a real, well-published area so the literature agent finds real papers; the method and every number are invented and labeled as such. It is the input for every end-to-end check above.
+
+## Risks and open questions
+
+- **Quality drift.** Output quality on non-Gemini models is unknown until phase 4. Phase 8 addresses it, but the autoraters are themselves LLM judges, so cross-model scores need a fixed judge model to be comparable.
+- **Throughput.** A paper is dozens of calls. At concurrency 2 on a subscription, a run may take much longer than the API path and can hit usage limits mid-run. Resumability (phase 3) makes this survivable, not fast.
+- **Parse reliability.** Agent CLIs add prose around answers. The repair retry may not be enough for the large LaTeX-in-JSON responses in the refinement loop until the prompts are revised.
+- **Subscription usage terms.** Subscription plans are sold for interactive use by one person, and vendors restrict some automated or third-party use of subscription logins. Running your own pipeline through the vendor's own CLI is the low-risk case; routing one vendor's subscription through another tool (for example a Claude subscription inside opencode), or shipping this as a recommended setup for others, is where the restrictions tend to apply. Check each vendor's current terms before the README recommends a setup. This does not block the work.
+- **Cache staleness.** The call cache keys on the full request, so a prompt edit invalidates only the affected calls; the stage manifest must hash prompts too, or an edited prompt would be skipped.
+- **Sandbox strength.** A subprocess with a scratch directory and stripped environment stops accidents and casual damage, not a determined escape. Stronger isolation (for example `sandbox-exec` or a container) is an option if needed.

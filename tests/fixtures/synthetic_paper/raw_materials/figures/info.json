@@ -1,0 +1,6 @@
+[
+    {
+        "name": "accuracy_vs_epochs.png",
+        "caption": "Test top-1 accuracy of ViT-Tiny on CIFAR-100 over training for Scratch, Logit KD and WarmStart-KD. The shaded region marks the 30-epoch warm-start phase, after which WarmStart-KD trains without the teacher."
+    }
+]
