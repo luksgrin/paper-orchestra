@@ -176,7 +176,7 @@ class ReferenceF1V1Evaluator:
         """
 
         references_str = "\n".join(
-            [f"[{i+1}] {ref}" for i, ref in enumerate(cleaned_refs)]
+            [f"[{i + 1}] {ref}" for i, ref in enumerate(cleaned_refs)]
         )
 
         prompt = PRIORITY_PROMPT.format(
@@ -673,7 +673,9 @@ def review_citation_f1_batch(
     if os.path.exists(all_results_dump_path):
         with open(all_results_dump_path, "r") as f:
             all_results = json.load(f)
-            print(f"Loaded {len(all_results)-1} results from {all_results_dump_path}.")
+            print(
+                f"Loaded {len(all_results) - 1} results from {all_results_dump_path}."
+            )
 
     paper_id_list = os.listdir(project_folder)
     cleaned_paper_id_list = []

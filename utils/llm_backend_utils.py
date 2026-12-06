@@ -127,9 +127,7 @@ def call_llm_with_pdf(
 
         paper_text = load_paper(pdf_path, min_size=100)
         request = llm.LLMRequest(
-            parts=[
-                Part.text_part(f"Paper Content:\n{paper_text}\n\nTask:\n{prompt}")
-            ],
+            parts=[Part.text_part(f"Paper Content:\n{paper_text}\n\nTask:\n{prompt}")],
             system=system_instruction,
             parser=parser,
             check_parsed_response_not_none=check_parsed_response_not_none,

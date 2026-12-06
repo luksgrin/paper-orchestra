@@ -14,7 +14,8 @@
 
 from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
 
-section_writing_agent_prompt = """Role: Senior AI Researcher.
+section_writing_agent_prompt = (
+    """Role: Senior AI Researcher.
 Task: Complete a research paper by writing the missing sections in a LaTeX template.
 
 You will be given a 'template.tex' file where some sections (e.g., Introduction, Related Work) are already written, and others are empty or missing.
@@ -77,4 +78,7 @@ OUTPUT FORMAT:
 IMPORTANT NOTE:
 - DO NOT change '\\usepackage[capitalize]{{cleveref}}' into '\\usepackage[capitalize]{{cleverref}}', as there's no 'cleverref.sty'.
 - Ensure the LaTeX code compiles without errors, e.g. all the begin and end statements match correctly (e.g., \\begin{figure*} must be closed with \\end{figure*}, not \\end{figure}).
-""" + "\n" + UNIVERSAL_NO_LEAKAGE_PROMPT
+"""
+    + "\n"
+    + UNIVERSAL_NO_LEAKAGE_PROMPT
+)

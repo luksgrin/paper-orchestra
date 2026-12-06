@@ -155,7 +155,7 @@ def perform_batch_rating(
                     f"Warning: {output_json_path} was corrupted or empty. Starting fresh."
                 )
         print(
-            f"Loaded {len(all_lit_ratings)-1} existing literature review ratings from '{output_json_path}'."
+            f"Loaded {len(all_lit_ratings) - 1} existing literature review ratings from '{output_json_path}'."
         )
     else:
         all_lit_ratings = {}

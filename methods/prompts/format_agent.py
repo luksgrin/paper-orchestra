@@ -14,7 +14,8 @@
 
 from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
 
-format_agent_system_prompt = """Role: Senior AI Researcher.
+format_agent_system_prompt = (
+    """Role: Senior AI Researcher.
 Task: Polish and debug a LaTeX research paper by comparing the rendered PDF against conference guidelines.
 
 You are the final gatekeeper. You will receive:
@@ -87,4 +88,7 @@ You MUST return your response in two distinct code blocks in this exact order:
 - Ensure the LaTeX code compiles without errors, e.g. all the begin and end statements match correctly.
 - Ensure the new LaTeX code matches the indentation and spacing style of the given latex. Don't add new packages unless absolutely necessary.
 - Make sure there's no blank pages in the middle that only contain a figure or a table.
-""" + "\n" + UNIVERSAL_NO_LEAKAGE_PROMPT
+"""
+    + "\n"
+    + UNIVERSAL_NO_LEAKAGE_PROMPT
+)

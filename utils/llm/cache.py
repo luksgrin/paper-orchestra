@@ -168,9 +168,7 @@ def write_entry(key: str, occurrence: int, fingerprint: dict, response: Any) -> 
     directory = cache_dir()
     if directory is None:
         return
-    meta = {
-        k: v for k, v in fingerprint.items() if k in ("type", "backend", "model")
-    }
+    meta = {k: v for k, v in fingerprint.items() if k in ("type", "backend", "model")}
     atomic_write_json(
         _entry_path(directory, key, occurrence),
         {

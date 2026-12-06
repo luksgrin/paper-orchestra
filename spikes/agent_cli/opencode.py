@@ -36,13 +36,20 @@ def _config(system: str | None, web_search: bool) -> dict:
     # first, then re-allow the read-only tools. Denied tools disappear from the
     # model's tool list ("No tool named write is currently available").
     rules = [{"action": "*", "resource": "*", "effect": "deny"}]
-    allowed = ["read", "glob", "grep"] + (["websearch", "webfetch"] if web_search else [])
+    allowed = ["read", "glob", "grep"] + (
+        ["websearch", "webfetch"] if web_search else []
+    )
     rules += [{"action": a, "resource": "*", "effect": "allow"} for a in allowed]
     return {
         "$schema": "https://opencode.ai/config.json",
         "permissions": rules,
-        "agents": {AGENT: {"description": "single read-only request", "mode": "primary",
-                           "system": system or DEFAULT_SYSTEM}},
+        "agents": {
+            AGENT: {
+                "description": "single read-only request",
+                "mode": "primary",
+                "system": system or DEFAULT_SYSTEM,
+            }
+        },
     }
 
 
@@ -52,7 +59,7 @@ def _env(workdir: str) -> dict:
     # Without this the inherited PWD wins and the agent runs (and writes!) in
     # the caller's directory.
     env["PWD"] = workdir
-    env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"   # no ~/.claude skills / CLAUDE.md compat
+    env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"  # no ~/.claude skills / CLAUDE.md compat
     env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
     return env
 
@@ -64,8 +71,11 @@ def _pdf_pages_to_png(pdf: str, workdir: str) -> list[str]:
         return []
     stem = os.path.join(workdir, os.path.splitext(os.path.basename(pdf))[0] + "-page")
     subprocess.run([PDFTOPPM, "-png", "-r", "110", pdf, stem], check=True)
-    return sorted(os.path.basename(p) for p in os.listdir(workdir)
-                  if p.startswith(os.path.basename(stem)) and p.endswith(".png"))
+    return sorted(
+        os.path.basename(p)
+        for p in os.listdir(workdir)
+        if p.startswith(os.path.basename(stem)) and p.endswith(".png")
+    )
 
 
 def _final_text(events: list[dict]) -> str:
@@ -90,9 +100,17 @@ def parse_json_block(text: str):
     return json.loads(body[start:])
 
 
-def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
-        web_search: bool = False, timeout: int = 600, model: str | None = None,
-        pdf_as_png: bool = True, standalone: bool = True, keep_dir: bool = False) -> dict:
+def run(
+    prompt: str,
+    files: list[str] | tuple = (),
+    system: str | None = None,
+    web_search: bool = False,
+    timeout: int = 600,
+    model: str | None = None,
+    pdf_as_png: bool = True,
+    standalone: bool = True,
+    keep_dir: bool = False,
+) -> dict:
     workdir = os.path.realpath(tempfile.mkdtemp(prefix="po-opencode-"))
     try:
         notes = []
@@ -101,8 +119,11 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
             if pdf_as_png and f.lower().endswith(".pdf"):
                 pages = _pdf_pages_to_png(f, workdir)
                 if pages:
-                    notes.append(f"{os.path.basename(f)} is also rendered page by page as: "
-                                 + ", ".join(pages) + ". If you cannot read the PDF, read those images.")
+                    notes.append(
+                        f"{os.path.basename(f)} is also rendered page by page as: "
+                        + ", ".join(pages)
+                        + ". If you cannot read the PDF, read those images."
+                    )
         if notes:
             prompt = prompt + "\n\n" + "\n".join(notes)
         with open(os.path.join(workdir, "opencode.json"), "w") as fh:
@@ -115,12 +136,22 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
             # the session: the server keeps generating.
             cmd.append("--standalone")
         if model:
-            cmd += ["--model", model]   # provider/model, e.g. opencode/deepseek-v4.1-flash-free
+            cmd += [
+                "--model",
+                model,
+            ]  # provider/model, e.g. opencode/deepseek-v4.1-flash-free
 
         t0 = time.monotonic()
-        proc = subprocess.Popen(cmd, cwd=workdir, env=_env(workdir), text=True,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True)
+        proc = subprocess.Popen(
+            cmd,
+            cwd=workdir,
+            env=_env(workdir),
+            text=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
         try:
             out, err = proc.communicate(prompt, timeout=timeout)
             rc, timed_out = proc.returncode, False
@@ -139,15 +170,27 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
             events.append(ev)
             if ev.get("type") == "error":
                 errors.append(ev.get("error"))
-        denied = [ev["part"] for ev in events if ev.get("type") == "tool_use"
-                  and ev["part"].get("state", {}).get("status") == "error"]
+        denied = [
+            ev["part"]
+            for ev in events
+            if ev.get("type") == "tool_use"
+            and ev["part"].get("state", {}).get("status") == "error"
+        ]
         text = _final_text(events)
-        return {"text": text or None, "raw": out, "stderr": err, "returncode": rc,
-                "seconds": seconds, "timed_out": timed_out,
-                "is_error": timed_out or rc != 0 or bool(errors),
-                "error": "timeout" if timed_out else (errors[0] if errors else None),
-                "session_id": events[0].get("sessionID") if events else None,
-                "failed_tool_calls": [(p.get("tool"), p["state"].get("error")) for p in denied]}
+        return {
+            "text": text or None,
+            "raw": out,
+            "stderr": err,
+            "returncode": rc,
+            "seconds": seconds,
+            "timed_out": timed_out,
+            "is_error": timed_out or rc != 0 or bool(errors),
+            "error": "timeout" if timed_out else (errors[0] if errors else None),
+            "session_id": events[0].get("sessionID") if events else None,
+            "failed_tool_calls": [
+                (p.get("tool"), p["state"].get("error")) for p in denied
+            ],
+        }
     finally:
         if not keep_dir:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -155,8 +198,17 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PDF = os.path.join(HERE, "fixtures", "tiny.pdf")
-PNG = os.path.join(HERE, "..", "..", "tests", "fixtures", "synthetic_paper",
-                   "raw_materials", "figures", "accuracy_vs_epochs.png")
+PNG = os.path.join(
+    HERE,
+    "..",
+    "..",
+    "tests",
+    "fixtures",
+    "synthetic_paper",
+    "raw_materials",
+    "figures",
+    "accuracy_vs_epochs.png",
+)
 CHECK_PROMPT = (
     "Read ./tiny.pdf and ./accuracy_vs_epochs.png. Reply with only a JSON object with keys "
     '"codeword" (the secret codeword in the PDF), "accuracy" (the CIFAR-100 accuracy '
@@ -166,8 +218,18 @@ CHECK_PROMPT = (
 
 
 def _summary(r: dict) -> dict:
-    return {k: r[k] for k in ("text", "returncode", "seconds", "is_error", "error",
-                              "timed_out", "failed_tool_calls")}
+    return {
+        k: r[k]
+        for k in (
+            "text",
+            "returncode",
+            "seconds",
+            "is_error",
+            "error",
+            "timed_out",
+            "failed_tool_calls",
+        )
+    }
 
 
 if __name__ == "__main__":
@@ -176,10 +238,15 @@ if __name__ == "__main__":
         for standalone in (False, True):
             for _ in range(3):
                 r = run("Reply with the word ok", timeout=120, standalone=standalone)
-                print(f"standalone={standalone} {r['seconds']:.2f}s text={r['text']!r} rc={r['returncode']}")
+                print(
+                    f"standalone={standalone} {r['seconds']:.2f}s text={r['text']!r} rc={r['returncode']}"
+                )
     elif mode == "web":
-        r = run("Find one arXiv paper on knowledge distillation from 2026 with a web search. "
-                "Reply with only its title and arXiv URL on one line.", web_search=True)
+        r = run(
+            "Find one arXiv paper on knowledge distillation from 2026 with a web search. "
+            "Reply with only its title and arXiv URL on one line.",
+            web_search=True,
+        )
         print(json.dumps(_summary(r), indent=2))
     elif mode == "timeout":
         print(json.dumps(_summary(run("Reply with the word ok", timeout=1)), indent=2))

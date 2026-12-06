@@ -32,7 +32,10 @@ eval = ["joblib"]       # autoraters/citation_f1.py
 all = ["paper-orchestra[gemini,openai,frontend,eval]"]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "pytest",
+    "ruff>=0.17.6",
+]
 
 [project.scripts]
 paper-orchestra = "paper_writing_cli:main"
@@ -71,3 +74,9 @@ include = [
     "README.md",
     "LICENSE",
 ]
+
+# Formatting only: `uv run ruff format`. The verbatim pre-refactor copies used
+# by the parity tests are left untouched.
+[tool.ruff]
+line-length = 88
+extend-exclude = ["tests/legacy_reference", ".claude", "*.md"]

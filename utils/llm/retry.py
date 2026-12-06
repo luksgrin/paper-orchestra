@@ -90,7 +90,7 @@ def parse_response(
     parser = request.parser if request.parser is not None else default_parser
     parsed_response = parser(raw_response)
     if request.check_parsed_response_not_none:
-        assert (
-            parsed_response is not None
-        ), f"Parsed response is None, Here is the raw response:\n{raw_response}"
+        assert parsed_response is not None, (
+            f"Parsed response is None, Here is the raw response:\n{raw_response}"
+        )
     return {"raw_response": raw_response, "parsed_response": parsed_response}

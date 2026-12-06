@@ -40,9 +40,9 @@ def test_outline_agent(fake, tmp_path):
 
     backend = fake(['```json\n{"plotting_plan": [], "section_plan": []}\n```'])
     out = tmp_path / "outline.json"
-    result = OutlineAgent(model_name="gemini-3.1-pro-preview", cutoff_date="2024-11").run(
-        IDEA, LOG, TEMPLATE, GUIDELINES, output_filepath=str(out)
-    )
+    result = OutlineAgent(
+        model_name="gemini-3.1-pro-preview", cutoff_date="2024-11"
+    ).run(IDEA, LOG, TEMPLATE, GUIDELINES, output_filepath=str(out))
 
     assert result == {"plotting_plan": [], "section_plan": []}
     assert json.loads(out.read_text()) == result
@@ -50,7 +50,9 @@ def test_outline_agent(fake, tmp_path):
     req = call.request
     assert call.model == "gemini-3.1-pro-preview"
     assert [p.kind for p in req.parts] == ["text"] * 5
-    assert _text(req.parts[0]) == outline_agent_system_prompt.format(cutoff_date="2024-11")
+    assert _text(req.parts[0]) == outline_agent_system_prompt.format(
+        cutoff_date="2024-11"
+    )
     assert _text(req.parts[1]).startswith("'idea.md':\n")
     assert _text(req.parts[2]).startswith("'experimental_log.md':\n")
     assert _text(req.parts[3]).startswith("'template.tex':\n")
@@ -202,7 +204,9 @@ def test_content_refinement_agent(fake, tmp_path, refinement_env):
 
     (fmt,) = [r for r in backend.requests if "Analyze the provided" in _first_text(r)]
     assert [p.kind for p in fmt.parts] == ["text", "image"]
-    assert fmt.parts[1].path.endswith(os.path.join("format_refinement", "v1", "grid_1.png"))
+    assert fmt.parts[1].path.endswith(
+        os.path.join("format_refinement", "v1", "grid_1.png")
+    )
 
 
 def test_content_refinement_formatting_fix(fake, tmp_path, refinement_env):
@@ -311,10 +315,17 @@ def test_literature_review_agent(fake, tmp_path, monkeypatch):
     )
     agent.run(str(outline_path), cutoff_date="2024-11")
 
-    for name in ("updated_template.tex", "references.bib", "citation_map.json", "outline_v1.json"):
+    for name in (
+        "updated_template.tex",
+        "references.bib",
+        "citation_map.json",
+        "outline_v1.json",
+    ):
         assert (out_dir / name).exists(), name
     assert "\\section{Introduction}" in (out_dir / "updated_template.tex").read_text()
-    assert "Touvron2021TrainingDataefficient" in json.loads((out_dir / "citation_map.json").read_text())
+    assert "Touvron2021TrainingDataefficient" in json.loads(
+        (out_dir / "citation_map.json").read_text()
+    )
 
     discovery = [c for c in backend.calls if c.request.web_search]
     assert len(discovery) == 2
@@ -352,11 +363,20 @@ def test_plotting_agent(fake, tmp_path, monkeypatch):
         first = _first_text(req)
         if first == pb.PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT:
             return "```python\nimport matplotlib.pyplot as plt\nplt.plot([1, 2], [3, 4])\n```"
-        if first in (pb.PLOT_PLANNER_AGENT_SYSTEM_PROMPT, pb.DIAGRAM_PLANNER_AGENT_SYSTEM_PROMPT):
+        if first in (
+            pb.PLOT_PLANNER_AGENT_SYSTEM_PROMPT,
+            pb.DIAGRAM_PLANNER_AGENT_SYSTEM_PROMPT,
+        ):
             return "planned description"
-        if first in (pb.PLOT_STYLIST_AGENT_SYSTEM_PROMPT, pb.DIAGRAM_STYLIST_AGENT_SYSTEM_PROMPT):
+        if first in (
+            pb.PLOT_STYLIST_AGENT_SYSTEM_PROMPT,
+            pb.DIAGRAM_STYLIST_AGENT_SYSTEM_PROMPT,
+        ):
             return "styled description"
-        if first in (pb.PLOT_CRITIC_AGENT_SYSTEM_PROMPT, pb.DIAGRAM_CRITIC_AGENT_SYSTEM_PROMPT):
+        if first in (
+            pb.PLOT_CRITIC_AGENT_SYSTEM_PROMPT,
+            pb.DIAGRAM_CRITIC_AGENT_SYSTEM_PROMPT,
+        ):
             return (
                 '```json\n{"critic_suggestions": "No changes needed.", '
                 '"revised_description": "No changes needed."}\n```'
@@ -415,7 +435,8 @@ def test_plotting_agent(fake, tmp_path, monkeypatch):
     )
 
     plot_critic = [
-        c.request for c in text_calls
+        c.request
+        for c in text_calls
         if _first_text(c.request) == pb.PLOT_CRITIC_AGENT_SYSTEM_PROMPT
     ][0]
     assert [p.kind for p in plot_critic.parts] == ["text", "text", "image", "text"]
@@ -423,7 +444,9 @@ def test_plotting_agent(fake, tmp_path, monkeypatch):
     assert plot_critic.parts[2].data[:2] == b"\xff\xd8"  # the rendered JPEG
 
     captions = [
-        c.request for c in text_calls if "Please provide the final caption" in _first_text(c.request)
+        c.request
+        for c in text_calls
+        if "Please provide the final caption" in _first_text(c.request)
     ]
     assert all(r.temperature == 0.5 for r in captions)
     assert all([p.kind for p in r.parts] == ["text", "image"] for r in captions)
@@ -436,7 +459,9 @@ def test_agent_review(fake):
     from autoraters.agent_review import perform_review_agentreview
 
     backend = fake([REVIEW_JSON.format(overall=6)])
-    review = perform_review_agentreview("paper", "gemini-3.1-pro-preview", num_review_ensemble=1)
+    review = perform_review_agentreview(
+        "paper", "gemini-3.1-pro-preview", num_review_ensemble=1
+    )
     assert review["Overall"] == 6
     (req,) = backend.requests
     assert req.temperature == 0.75
@@ -458,7 +483,9 @@ def test_lit_review_quality_sends_pdf(fake, tmp_path):
     assert req.temperature == 0.0 and "58" in req.system
 
 
-def test_lit_review_quality_text_fallback_without_pdf_capability(fake, tmp_path, monkeypatch):
+def test_lit_review_quality_text_fallback_without_pdf_capability(
+    fake, tmp_path, monkeypatch
+):
     import autoraters.lit_review_quality as lrq
 
     monkeypatch.setattr(lrq, "load_paper", lambda p, min_size=100: "EXTRACTED")
@@ -480,7 +507,9 @@ def test_sxs_paper_quality_sends_both_pdfs(fake, tmp_path):
     a.write_bytes(b"%PDF a")
     b.write_bytes(b"%PDF b")
     backend = fake(['{"winner": "Paper 1"}'])
-    assert rate_sxs_paper_quality(str(a), str(b), model_name="m") == {"winner": "Paper 1"}
+    assert rate_sxs_paper_quality(str(a), str(b), model_name="m") == {
+        "winner": "Paper 1"
+    }
     (req,) = backend.requests
     assert [p.kind for p in req.parts] == ["text", "pdf", "text", "pdf", "text"]
     assert [req.parts[1].path, req.parts[3].path] == [str(a), str(b)]
@@ -491,7 +520,9 @@ def test_sxs_lit_review_quality(fake):
     from autoraters.sxs_lit_review_quality import rate_sxs_lit_review
 
     backend = fake(['{"winner": 2}'])
-    assert rate_sxs_lit_review("one", "two", model_name="gemini-3.1-pro-preview") == {"winner": 2}
+    assert rate_sxs_lit_review("one", "two", model_name="gemini-3.1-pro-preview") == {
+        "winner": 2
+    }
     (req,) = backend.requests
     assert req.temperature == 0.0 and req.system
     assert _text(req.parts[0]).startswith("Paper 1:\none")

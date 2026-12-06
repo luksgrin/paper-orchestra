@@ -303,7 +303,6 @@ def handle_live_execution(
     steps, email_input, selected_template, selected_model, enable_plotting
 ):
     if st.session_state.running:
-
         if not st.session_state.get("thread_started"):
             if (
                 not st.session_state.get("saved_idea")
@@ -509,9 +508,9 @@ def handle_live_execution(
                                             attachments.append(zip_output_base + ".zip")
                                 except Exception as e:
                                     print(f" >> Error preparing latex zip: {e}")
-                                    st.session_state.logs[
-                                        "Content Refinement"
-                                    ] += f"\n❌ Error preparing latex zip: {e}"
+                                    st.session_state.logs["Content Refinement"] += (
+                                        f"\n❌ Error preparing latex zip: {e}"
+                                    )
 
                             send_notification_email(
                                 recipient_email,
@@ -519,9 +518,9 @@ def handle_live_execution(
                                 attachments=attachments,
                             )
                 except Exception as exception_object:
-                    st.session_state.logs[
-                        "Content Refinement"
-                    ] += f"\n❌ Error in thread: {exception_object}"
+                    st.session_state.logs["Content Refinement"] += (
+                        f"\n❌ Error in thread: {exception_object}"
+                    )
                 finally:
                     st.session_state.running = False
                     st.session_state.thread_started = False
@@ -568,7 +567,6 @@ steps = [
 if not st.session_state.get("hide_inputs"):
     input_container = st.container()
     with input_container:
-
         if st.session_state.get("error_message"):
             st.error(st.session_state.error_message)
             st.session_state.error_message = ""

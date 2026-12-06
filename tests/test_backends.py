@@ -70,9 +70,7 @@ def test_gemini_parser_selection(gemini_client, genai_types):
         "```latex\n\\section{A}\n```"
     )
     out = llm.generate(
-        LLMRequest(
-            parts=[Part.text_part("x")], parser=llm.parse_gemini_latex_results
-        ),
+        LLMRequest(parts=[Part.text_part("x")], parser=llm.parse_gemini_latex_results),
         "gemini-3",
     )
     assert out["parsed_response"] == "\\section{A}"
@@ -172,7 +170,9 @@ def test_gemini_image_generation(gemini_client, genai_types, tmp_path):
     )
 
 
-def test_gemini_image_generation_failures_return_none(gemini_client, genai_types, sleeps):
+def test_gemini_image_generation_failures_return_none(
+    gemini_client, genai_types, sleeps
+):
     from types import SimpleNamespace as NS
 
     gemini_client.models.generate_content.side_effect = [

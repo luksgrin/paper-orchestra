@@ -40,19 +40,26 @@ def _env(workdir: str) -> dict:
     return env
 
 
-def build_cmd(system: str | None, web_search: bool, model: str | None,
-              schema: dict | None) -> list[str]:
+def build_cmd(
+    system: str | None, web_search: bool, model: str | None, schema: dict | None
+) -> list[str]:
     tools = ["Read"] + (["WebSearch"] if web_search else [])
     cmd = [
-        CLAUDE, "-p",                       # prompt comes from stdin
-        "--output-format", "json",          # one JSON object on stdout
-        "--no-session-persistence",         # no transcript on disk, cannot be resumed
-        "--setting-sources", "",            # ignore user/project/local settings and CLAUDE.md/AGENTS.md
-        "--strict-mcp-config",              # no MCP servers (incl. claude.ai connectors)
-        "--disable-slash-commands",         # no skills/commands in the prompt
-        "--tools", ",".join(tools),         # the ONLY built-in tools that exist this session
-        "--permission-mode", "dontAsk",     # anything not pre-approved is denied, never prompts
-        "--system-prompt", system or DEFAULT_SYSTEM,
+        CLAUDE,
+        "-p",  # prompt comes from stdin
+        "--output-format",
+        "json",  # one JSON object on stdout
+        "--no-session-persistence",  # no transcript on disk, cannot be resumed
+        "--setting-sources",
+        "",  # ignore user/project/local settings and CLAUDE.md/AGENTS.md
+        "--strict-mcp-config",  # no MCP servers (incl. claude.ai connectors)
+        "--disable-slash-commands",  # no skills/commands in the prompt
+        "--tools",
+        ",".join(tools),  # the ONLY built-in tools that exist this session
+        "--permission-mode",
+        "dontAsk",  # anything not pre-approved is denied, never prompts
+        "--system-prompt",
+        system or DEFAULT_SYSTEM,
     ]
     if web_search:
         # WebSearch is not auto-approved in dontAsk mode; Read is.
@@ -64,9 +71,16 @@ def build_cmd(system: str | None, web_search: bool, model: str | None,
     return cmd
 
 
-def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
-        web_search: bool = False, timeout: int = 600, model: str | None = None,
-        schema: dict | None = None, keep_dir: bool = False) -> dict:
+def run(
+    prompt: str,
+    files: list[str] | tuple = (),
+    system: str | None = None,
+    web_search: bool = False,
+    timeout: int = 600,
+    model: str | None = None,
+    schema: dict | None = None,
+    keep_dir: bool = False,
+) -> dict:
     # Must not live under a Claude Code session scratchpad: Claude Code refuses
     # to load anything from such paths, which would hide config-loading bugs.
     workdir = os.path.realpath(tempfile.mkdtemp(prefix="po-claude-"))
@@ -75,9 +89,16 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
             shutil.copy(f, workdir)
         cmd = build_cmd(system, web_search, model, schema)
         t0 = time.monotonic()
-        proc = subprocess.Popen(cmd, cwd=workdir, env=_env(workdir), text=True,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True)
+        proc = subprocess.Popen(
+            cmd,
+            cwd=workdir,
+            env=_env(workdir),
+            text=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
         try:
             out, err = proc.communicate(prompt, timeout=timeout)
             rc, timed_out = proc.returncode, False
@@ -87,9 +108,18 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
             rc, timed_out = proc.returncode, True
         seconds = time.monotonic() - t0
 
-        result = {"text": None, "parsed": None, "raw": out, "stderr": err,
-                  "returncode": rc, "seconds": seconds, "timed_out": timed_out,
-                  "is_error": True, "error": None, "permission_denials": []}
+        result = {
+            "text": None,
+            "parsed": None,
+            "raw": out,
+            "stderr": err,
+            "returncode": rc,
+            "seconds": seconds,
+            "timed_out": timed_out,
+            "is_error": True,
+            "error": None,
+            "permission_denials": [],
+        }
         if timed_out:
             result["error"] = "timeout"
             return result
@@ -102,7 +132,9 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
         result["permission_denials"] = data.get("permission_denials") or []
         if result["is_error"]:
             # e.g. api_error="no_credential", result="Not logged in · Please run /login"
-            result["error"] = data.get("api_error") or data.get("subtype") or data.get("result")
+            result["error"] = (
+                data.get("api_error") or data.get("subtype") or data.get("result")
+            )
         if schema is not None and data.get("structured_output") is not None:
             result["parsed"] = data["structured_output"]
             result["text"] = json.dumps(data["structured_output"])
@@ -116,8 +148,17 @@ def run(prompt: str, files: list[str] | tuple = (), system: str | None = None,
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PDF = os.path.join(HERE, "fixtures", "tiny.pdf")
-PNG = os.path.join(HERE, "..", "..", "tests", "fixtures", "synthetic_paper",
-                   "raw_materials", "figures", "accuracy_vs_epochs.png")
+PNG = os.path.join(
+    HERE,
+    "..",
+    "..",
+    "tests",
+    "fixtures",
+    "synthetic_paper",
+    "raw_materials",
+    "figures",
+    "accuracy_vs_epochs.png",
+)
 CHECK_PROMPT = (
     "Read ./tiny.pdf and ./accuracy_vs_epochs.png. Reply with a JSON object with keys "
     '"codeword" (the secret codeword in the PDF), "accuracy" (the CIFAR-100 accuracy '
@@ -137,8 +178,19 @@ CHECK_SCHEMA = {
 
 
 def _summary(r: dict) -> dict:
-    return {k: r[k] for k in ("text", "parsed", "returncode", "seconds", "is_error",
-                              "error", "permission_denials", "timed_out")}
+    return {
+        k: r[k]
+        for k in (
+            "text",
+            "parsed",
+            "returncode",
+            "seconds",
+            "is_error",
+            "error",
+            "permission_denials",
+            "timed_out",
+        )
+    }
 
 
 if __name__ == "__main__":
@@ -148,12 +200,18 @@ if __name__ == "__main__":
             r = run("Reply with the word ok", timeout=120)
             print(f"{r['seconds']:.2f}s text={r['text']!r} rc={r['returncode']}")
     elif mode == "web":
-        r = run("Find one arXiv paper on knowledge distillation from 2026 with a web search. "
-                "Reply with only its title and arXiv URL on one line.", web_search=True)
+        r = run(
+            "Find one arXiv paper on knowledge distillation from 2026 with a web search. "
+            "Reply with only its title and arXiv URL on one line.",
+            web_search=True,
+        )
         print(json.dumps(_summary(r), indent=2))
     elif mode == "timeout":
         print(json.dumps(_summary(run("Reply with the word ok", timeout=1)), indent=2))
     else:
         r = run(CHECK_PROMPT, files=[PDF, PNG], schema=CHECK_SCHEMA)
         print(json.dumps(_summary(r), indent=2))
-        print("parsed JSON:", r["parsed"] if r["parsed"] is not None else json.loads(r["text"]))
+        print(
+            "parsed JSON:",
+            r["parsed"] if r["parsed"] is not None else json.loads(r["text"]),
+        )
