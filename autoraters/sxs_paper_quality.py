@@ -69,7 +69,9 @@ def rate_sxs_paper_quality(
                 ]
                 for b64_img in get_pdf_page_images_base64(paper1_path, max_pages=15):
                     parts.append(
-                        Part.image(data=base64.b64decode(b64_img), mime_type="image/jpeg")
+                        Part.image(
+                            data=base64.b64decode(b64_img), mime_type="image/jpeg"
+                        )
                     )
                 parts += [
                     Part.text_part("Paper 2 Text:\n" + paper2_text),
@@ -77,7 +79,9 @@ def rate_sxs_paper_quality(
                 ]
                 for b64_img in get_pdf_page_images_base64(paper2_path, max_pages=15):
                     parts.append(
-                        Part.image(data=base64.b64decode(b64_img), mime_type="image/jpeg")
+                        Part.image(
+                            data=base64.b64decode(b64_img), mime_type="image/jpeg"
+                        )
                     )
                 parts.append(Part.text_part(prompt_text))
 

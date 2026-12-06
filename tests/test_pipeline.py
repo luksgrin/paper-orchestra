@@ -48,7 +48,10 @@ OUTLINE = {
         },
         "related_work_strategy": {
             "subsections": [
-                {"subsection_title": "KD", "limitation_search_queries": ["teacher-free KD"]}
+                {
+                    "subsection_title": "KD",
+                    "limitation_search_queries": ["teacher-free KD"],
+                }
             ]
         },
     },
@@ -154,11 +157,7 @@ class Script:
     def __call__(self, req, model):
         label = classify(req)
         self.seen[label] += 1
-        if (
-            not self.failed
-            and label == self.fail_on
-            and self.seen[label] == self.nth
-        ):
+        if not self.failed and label == self.fail_on and self.seen[label] == self.nth:
             self.failed = True
             return self.error  # FakeBackend raises it
         self.answered[label] += 1
@@ -215,7 +214,11 @@ def fake_latex(monkeypatch):
 
     monkeypatch.setattr(cra, "compile_latex", _fake_compile)
     monkeypatch.setattr(cra, "pdf_to_grid_images", _fake_grid)
-    monkeypatch.setattr(cra, "load_paper", lambda pdf_path, **kw: "TEXT " + open(pdf_path, "rb").read().decode())
+    monkeypatch.setattr(
+        cra,
+        "load_paper",
+        lambda pdf_path, **kw: "TEXT " + open(pdf_path, "rb").read().decode(),
+    )
 
 
 def _install(script):
@@ -312,9 +315,11 @@ def test_full_run_writes_manifest(tmp_path, env, fake_latex):
     assert state["stages"]["outline"]["inputs"]["model"] == "gemini-3.1-pro-preview"
     assert state["stages"]["outline"]["inputs"]["backend"] == "fake"
     assert os.path.exists(os.path.join(base, "final_paper.pdf"))
-    assert json.load(open(os.path.join(base, "outline.json")))["intro_related_work_plan"][
-        "introduction_strategy"
-    ]["citation_candidates"] == ["Touvron2021TrainingDataefficient"]
+    assert json.load(open(os.path.join(base, "outline.json")))[
+        "intro_related_work_plan"
+    ]["introduction_strategy"]["citation_candidates"] == [
+        "Touvron2021TrainingDataefficient"
+    ]
     assert os.path.exists(os.path.join(base, "time_breakdown.json"))
     # The review ensemble sends identical requests: all of them reached the
     # model (no collapsing), 4 reviews x (3 + 1 meta) over the 3 iterations.
@@ -378,7 +383,9 @@ def test_resume_after_crash_repeats_no_model_call(
     assert os.path.exists(os.path.join(base, "final_paper.pdf"))
 
 
-def test_resume_after_crash_in_compile(tmp_path, env, fake_latex, reference, monkeypatch):
+def test_resume_after_crash_in_compile(
+    tmp_path, env, fake_latex, reference, monkeypatch
+):
     import methods.pipeline as pipeline
 
     ref = reference(False)
@@ -428,13 +435,16 @@ def test_model_change_reruns_only_affected_stages(tmp_path, env, fake_latex):
     assert {c.model for c in backend.calls} == {"another-model"}
     after = _snapshot_done_outputs(base)
     assert after["outline_v0.json"] == before["outline_v0.json"]
-    assert after["latex_writeup/raw_draft_paper.tex"] == before[
-        "latex_writeup/raw_draft_paper.tex"
-    ]
+    assert (
+        after["latex_writeup/raw_draft_paper.tex"]
+        == before["latex_writeup/raw_draft_paper.tex"]
+    )
     assert _state(base)["stages"]["refinement"]["inputs"]["model"] == "another-model"
 
 
-def test_prompt_change_reruns_stage_and_later_ones(tmp_path, env, fake_latex, monkeypatch):
+def test_prompt_change_reruns_stage_and_later_ones(
+    tmp_path, env, fake_latex, monkeypatch
+):
     import methods.agents.section_writing_agent as swa
     import methods.pipeline as pipeline
 
@@ -449,7 +459,9 @@ def test_prompt_change_reruns_stage_and_later_ones(tmp_path, env, fake_latex, mo
         pipeline.STAGE_SOURCES["section_writing"] + [str(prompt_file)],
     )
     monkeypatch.setattr(
-        swa, "section_writing_agent_prompt", swa.section_writing_agent_prompt + " Be brief."
+        swa,
+        "section_writing_agent_prompt",
+        swa.section_writing_agent_prompt + " Be brief.",
     )
     second = Script()
     _install(second)
@@ -521,7 +533,9 @@ def test_failed_stage_is_retried_alone(tmp_path, env, fake_latex, monkeypatch):
     assert script.answered["outline"] == 1
 
 
-def test_stage_failing_every_attempt_fails_the_run(tmp_path, env, fake_latex, monkeypatch):
+def test_stage_failing_every_attempt_fails_the_run(
+    tmp_path, env, fake_latex, monkeypatch
+):
     import methods.pipeline as pipeline
 
     def broken(self):
@@ -551,7 +565,9 @@ def test_usage_limit_interrupts_the_stage(tmp_path, env, fake_latex, reference, 
     assert _write(base, use_plotting) is False
     state = _state(base)
     assert state["status"] == "interrupted"
-    stage = {"discovery": "literature", "review": "refinement", "plan": "plotting"}[label]
+    stage = {"discovery": "literature", "review": "refinement", "plan": "plotting"}[
+        label
+    ]
     assert state["stages"][stage]["status"] == "interrupted"
     assert state["stages"][stage]["attempts"] == 1  # not retried
     assert "Usage limit" in state["stages"][stage]["error"]
@@ -633,7 +649,9 @@ def test_cli_resume_keeps_raw_materials_and_cutoff(
     assert sum(second.seen.values()) == 0
 
 
-def test_cli_restart_clears_state_and_cache(tmp_path, env, fake_latex, reference, monkeypatch, capsys):
+def test_cli_restart_clears_state_and_cache(
+    tmp_path, env, fake_latex, reference, monkeypatch, capsys
+):
     ref = reference(False)
     base = str(tmp_path / "cli_out")
     _install(Script())
@@ -641,7 +659,10 @@ def test_cli_restart_clears_state_and_cache(tmp_path, env, fake_latex, reference
 
     second = Script()
     _install(second)
-    assert _cli(monkeypatch, capsys, base, "--research_cutoff", "2024-11", "--restart")[0] == 0
+    assert (
+        _cli(monkeypatch, capsys, base, "--research_cutoff", "2024-11", "--restart")[0]
+        == 0
+    )
     assert second.answered == ref  # everything asked again
     assert all(s["attempts"] == 1 for s in _state(base)["stages"].values())
 
@@ -656,7 +677,13 @@ def test_cli_restart_from_stage(tmp_path, env, fake_latex, monkeypatch, capsys):
     second = Script()
     _install(second)
     code, _ = _cli(
-        monkeypatch, capsys, base, "--research_cutoff", "2024-11", "--restart-from", "refinement"
+        monkeypatch,
+        capsys,
+        base,
+        "--research_cutoff",
+        "2024-11",
+        "--restart-from",
+        "refinement",
     )
     assert code == 0
     # Only refinement's calls were made again, with fresh (uncached) calls.
@@ -673,7 +700,9 @@ def test_cli_restart_from_stage(tmp_path, env, fake_latex, monkeypatch, capsys):
 
 
 def test_cli_restart_from_plotting_needs_plotting(tmp_path, env, monkeypatch, capsys):
-    code, out = _cli(monkeypatch, capsys, str(tmp_path / "x"), "--restart-from", "plotting")
+    code, out = _cli(
+        monkeypatch, capsys, str(tmp_path / "x"), "--restart-from", "plotting"
+    )
     assert code == 1 and "--use_plotting" in out.err
 
 
@@ -681,7 +710,14 @@ def test_resume_command_rebuilds_arguments():
     import paper_writing_cli as cli
 
     cmd = cli._resume_command(
-        ["paper_writing_cli.py", "--raw_materials_dir", "raw dir", "--restart-from", "outline", "--restart"],
+        [
+            "paper_writing_cli.py",
+            "--raw_materials_dir",
+            "raw dir",
+            "--restart-from",
+            "outline",
+            "--restart",
+        ],
         "./paper_output_1",
     )
     assert cmd.endswith(

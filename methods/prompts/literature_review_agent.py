@@ -14,7 +14,8 @@
 
 from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
 
-literature_review_agent_writter_prompt = """Role: Senior AI Researcher.
+literature_review_agent_writter_prompt = (
+    """Role: Senior AI Researcher.
 Task: Write the introduction and related work section of a paper.
 
 You will be given a 'template.tex', this is the initial skeleton we outlined for you. 
@@ -44,4 +45,7 @@ IMPORTANT NOTE:
 
 OUTPUT Format:
 You must return the code for the updated 'template.tex', Make sure to wrap the code with ```latex content```.
-""" + "\n" + UNIVERSAL_NO_LEAKAGE_PROMPT
+"""
+    + "\n"
+    + UNIVERSAL_NO_LEAKAGE_PROMPT
+)

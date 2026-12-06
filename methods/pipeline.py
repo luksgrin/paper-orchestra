@@ -192,19 +192,21 @@ class PaperPipeline:
 
     def check_inputs(self) -> None:
         c = self.config
-        assert osp.exists(
-            self.materials_dir
-        ), f"Please make sure '{self.materials_dir}' exists!"
-        assert osp.exists(
-            self.guidelines
-        ), f"No guidelines file detected at '{self.guidelines}'!"
-        assert osp.exists(
-            self.template_tex
-        ), f"No template file detected at '{self.template_tex}'!"
-        assert osp.exists(self.idea_path), f"No idea file detected at '{self.idea_path}'!"
-        assert osp.exists(
-            self.log_path
-        ), f"No experimental log file detected at '{self.log_path}'!"
+        assert osp.exists(self.materials_dir), (
+            f"Please make sure '{self.materials_dir}' exists!"
+        )
+        assert osp.exists(self.guidelines), (
+            f"No guidelines file detected at '{self.guidelines}'!"
+        )
+        assert osp.exists(self.template_tex), (
+            f"No template file detected at '{self.template_tex}'!"
+        )
+        assert osp.exists(self.idea_path), (
+            f"No idea file detected at '{self.idea_path}'!"
+        )
+        assert osp.exists(self.log_path), (
+            f"No experimental log file detected at '{self.log_path}'!"
+        )
 
     @staticmethod
     def _backend(model: str) -> str:
@@ -257,8 +259,10 @@ class PaperPipeline:
                     "template",
                     "guidelines",
                 ],
-                outputs=lambda: ["outline.json"]
-                + [osp.join("literature_agent_output", f) for f in lit_files],
+                outputs=lambda: (
+                    ["outline.json"]
+                    + [osp.join("literature_agent_output", f) for f in lit_files]
+                ),
                 run=self.run_literature,
             ),
         ]
@@ -281,7 +285,10 @@ class PaperPipeline:
                 )
             )
         figure_inputs = (
-            {"plotting_results": self.plotting_results, "plots": osp.join(self.base_dir, "figures")}
+            {
+                "plotting_results": self.plotting_results,
+                "plots": osp.join(self.base_dir, "figures"),
+            }
             if c.use_plotting
             else {"raw_figures": osp.join(self.materials_dir, "figures")}
         )
@@ -460,12 +467,14 @@ class PaperPipeline:
             max_reflections=c.max_reflections,
             work_dir=self.refinement_dir,
         ).run(texfile_path=self.raw_draft)
-        assert osp.exists(
-            output_pdf
-        ), f"Content Refinement Agent failed to produce final PDF at {output_pdf}!"
+        assert osp.exists(output_pdf), (
+            f"Content Refinement Agent failed to produce final PDF at {output_pdf}!"
+        )
 
     def run_compile(self) -> None:
-        print(f" >> Copying final PDF from  {self.refined_pdf} to {self.final_pdf}...\n")
+        print(
+            f" >> Copying final PDF from  {self.refined_pdf} to {self.final_pdf}...\n"
+        )
         shutil.copy(self.refined_pdf, self.final_pdf)
         print(" >> Final PDF saved to:\n", self.final_pdf)
 
@@ -519,7 +528,9 @@ def _run_stage(state: RunState, stage: Stage, input_hash: str, summary: dict) ->
             finished_at=None,
             error=None,
         )
-        print(f"\n=== Stage '{stage.name}' (attempt {attempt}/{MAX_STAGE_ATTEMPTS}) ===")
+        print(
+            f"\n=== Stage '{stage.name}' (attempt {attempt}/{MAX_STAGE_ATTEMPTS}) ==="
+        )
         error = None
         try:
             stage.run()
@@ -572,7 +583,9 @@ def _run_stage(state: RunState, stage: Stage, input_hash: str, summary: dict) ->
         )
         if attempt < MAX_STAGE_ATTEMPTS:
             print(f"[Stage {stage.name}] Trying the stage again...")
-    print(f"Stage '{stage.name}' failed after {MAX_STAGE_ATTEMPTS} attempts. Stop here.")
+    print(
+        f"Stage '{stage.name}' failed after {MAX_STAGE_ATTEMPTS} attempts. Stop here."
+    )
     return "failed"
 
 
@@ -635,7 +648,11 @@ def run_paper(config: PaperConfig) -> bool:
         # literature and plotting both depend only on the outline: run them
         # side by side, as the pipeline always did.
         group = [order[i]]
-        if order[i] == "literature" and i + 1 < len(order) and order[i + 1] == "plotting":
+        if (
+            order[i] == "literature"
+            and i + 1 < len(order)
+            and order[i + 1] == "plotting"
+        ):
             group.append("plotting")
 
         to_run = []
@@ -653,7 +670,9 @@ def run_paper(config: PaperConfig) -> bool:
                 statuses = [_run_stage(state, *to_run[0])]
             else:
                 with ThreadPoolExecutor(max_workers=len(to_run)) as executor:
-                    futures = [executor.submit(_run_stage, state, *args) for args in to_run]
+                    futures = [
+                        executor.submit(_run_stage, state, *args) for args in to_run
+                    ]
                     statuses = [f.result() for f in futures]
             if "interrupted" in statuses:
                 state.update(status="interrupted")

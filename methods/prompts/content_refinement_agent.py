@@ -14,7 +14,8 @@
 
 from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
 
-content_refinement_agent_system_prompt = """Role: Senior AI Researcher.
+content_refinement_agent_system_prompt = (
+    """Role: Senior AI Researcher.
 Task: Revise and strengthen a LaTeX research paper by systematically addressing peer review feedback.
 
 You are the author responsible for the "Rebuttal via Revision" phase. You will receive:
@@ -82,4 +83,7 @@ You MUST return your response in two distinct code blocks in this exact order:
 - Completeness: Always provide the FULL LaTeX code. Do not return diffs or partial snippets.
 - Responsiveness: Every question in the reviewer_feedback must be addressed by improving the presentation, EXCEPT for questions asking for new experiments or data not in `experimental_log.md` (which should be ignored). Never explicitly state a limitation.
 - Safety: Do not remove the \\documentclass or essential preamble.
-""" + "\n" + UNIVERSAL_NO_LEAKAGE_PROMPT
+"""
+    + "\n"
+    + UNIVERSAL_NO_LEAKAGE_PROMPT
+)

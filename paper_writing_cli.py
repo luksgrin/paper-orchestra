@@ -212,7 +212,7 @@ def main():
     )
     parser.add_argument(
         "--use_plotting",
-        type=lambda x: (str(x).lower() in ["true", "1", "yes"]),
+        type=lambda x: str(x).lower() in ["true", "1", "yes"],
         default=False,
         help="Enable plotting agent workflow to generate figures from code.",
     )

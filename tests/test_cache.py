@@ -99,7 +99,9 @@ def test_cached_entry_rejected_by_new_parser_triggers_a_call(fake, cache_dir):
 
 
 def _key(model="m", backend="fake", **req_kw):
-    return cache.fingerprint_key(cache.request_fingerprint(backend, model, _req(**req_kw)))
+    return cache.fingerprint_key(
+        cache.request_fingerprint(backend, model, _req(**req_kw))
+    )
 
 
 def test_key_is_stable_and_ignores_parser_and_retry_settings():

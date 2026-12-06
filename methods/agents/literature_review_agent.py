@@ -444,9 +444,9 @@ class HybridLiteratureAgent:
 
         if task.get("search_type") == "targeted":
             prompt = f"""
-            Identify the SPECIFIC academic paper described by this hint: "{task['focus']}".
+            Identify the SPECIFIC academic paper described by this hint: "{task["focus"]}".
             
-            CONTEXT: {task['context']}
+            CONTEXT: {task["context"]}
             CUTOFF DATE: Published BEFORE {cutoff_date}
             
             INSTRUCTIONS:
@@ -461,8 +461,8 @@ class HybridLiteratureAgent:
             prompt = f"""
             Find 10-15 highly relevant, influential academic papers matching the search task. Do not force results; only return strictly relevant papers.
             
-            SEARCH TASK: {task['focus']}
-            CONTEXT FOR TASK: {task['context']}
+            SEARCH TASK: {task["focus"]}
+            CONTEXT FOR TASK: {task["context"]}
             BROADER PROJECT PROBLEM: {core_problem}
             CUTOFF DATE: Published BEFORE {cutoff_date}
             

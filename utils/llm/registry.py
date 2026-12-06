@@ -27,9 +27,7 @@ _factories: Dict[str, Callable[[], Backend]] = {}
 _instances: Dict[str, Backend] = {}
 
 
-def register_backend(
-    name: str, backend: Union[Backend, Callable[[], Backend]]
-) -> None:
+def register_backend(name: str, backend: Union[Backend, Callable[[], Backend]]) -> None:
     """Registers a backend instance, or a zero-argument factory for one.
 
     Registering an existing name replaces it (tests use this to install a

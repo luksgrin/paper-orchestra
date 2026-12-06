@@ -286,7 +286,7 @@ def pdf_to_grid_images(pdf_path, output_dir, scale=2.0):
         row2 = np.hstack((img_list[2], img_list[3]))
         grid = np.vstack((row1, row2))
 
-        grid_path = os.path.join(output_dir, f"grid_{i//4 + 1}.png")
+        grid_path = os.path.join(output_dir, f"grid_{i // 4 + 1}.png")
         grid_bgr = cv2.cvtColor(grid, cv2.COLOR_RGB2BGR)
         cv2.imwrite(grid_path, grid_bgr)
 

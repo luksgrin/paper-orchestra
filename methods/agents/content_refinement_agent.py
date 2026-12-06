@@ -245,9 +245,9 @@ Respond in JSON format with the following structure:
 
         # --- Content Refinement Loop ---
         for i in range(self.max_reflections):
-            print(f"\n=== Refinement Iteration {i+1}/{self.max_reflections} ===")
+            print(f"\n=== Refinement Iteration {i + 1}/{self.max_reflections} ===")
 
-            cur_filename = f"refined_paper_v{i+1}"
+            cur_filename = f"refined_paper_v{i + 1}"
             cur_pdf_path = os.path.join(self.work_dir, f"{cur_filename}.pdf")
 
             previous_log_str = (
@@ -255,7 +255,7 @@ Respond in JSON format with the following structure:
             )
 
             user_prompt_text = f"""
-REFLECTION ITERATION {i+1}.
+REFLECTION ITERATION {i + 1}.
 
 --- PREVIOUS ITERATION LOG ---
 {previous_log_str}
@@ -264,13 +264,13 @@ REFLECTION ITERATION {i+1}.
 {json.dumps(current_peer_review, indent=2)}
 
 --- CONFERENCE GUIDELINES ---
-{context_files['guidelines']}
+{context_files["guidelines"]}
 
 --- EXPERIMENTAL LOG (Data Truth) ---
-{context_files['experimental_log']}
+{context_files["experimental_log"]}
 
 --- CITATION MAP (Reference Truth) ---
-{context_files['citations']}
+{context_files["citations"]}
 
 --- CURRENT LATEX SOURCE ---
 {self.current_tex}
@@ -321,12 +321,12 @@ INSTRUCTION:
                 print(f" >> New PDF saved to {cur_pdf_path}")
 
                 screenshots_dir = os.path.join(
-                    self.work_dir, "pdf_screenshots", "content_refinement", f"v{i+1}"
+                    self.work_dir, "pdf_screenshots", "content_refinement", f"v{i + 1}"
                 )
-                print(f" >> Generating snapshots for v{i+1}...")
+                print(f" >> Generating snapshots for v{i + 1}...")
                 pdf_to_grid_images(cur_pdf_path, screenshots_dir)
 
-                new_review, new_score = self._get_peer_review(cur_pdf_path, f"v{i+1}")
+                new_review, new_score = self._get_peer_review(cur_pdf_path, f"v{i + 1}")
 
                 # --- COMPARISON LOGIC & METRICS EXTRACTION ---
                 old_metrics = self._extract_scores(current_peer_review)
@@ -360,7 +360,7 @@ INSTRUCTION:
                     "outcome": "UNKNOWN",  # Will be updated below
                 }
 
-                print(f" >> Score Analysis v{i+1}:")
+                print(f" >> Score Analysis v{i + 1}:")
                 print(
                     f"    Overall: {old_metrics['Overall']} -> {new_metrics['Overall']}"
                 )
@@ -374,7 +374,7 @@ INSTRUCTION:
                     )
 
                     current_log_entry["outcome"] = "ACCEPTED_SCORE_INCREASE"
-                    self.worklogs[f"v{i+1}"] = current_log_entry
+                    self.worklogs[f"v{i + 1}"] = current_log_entry
 
                     self.current_tex = new_tex
                     self.current_score = new_score
@@ -392,7 +392,7 @@ INSTRUCTION:
                     )
 
                     current_log_entry["outcome"] = "REJECTED_SCORE_DECREASE"
-                    self.worklogs[f"v{i+1}"] = current_log_entry
+                    self.worklogs[f"v{i + 1}"] = current_log_entry
 
                     # Save Log and Break
                     with open(worklog_save_path, "w", encoding="utf-8") as f:
@@ -408,7 +408,7 @@ INSTRUCTION:
                         )
 
                         current_log_entry["outcome"] = "REJECTED_DEGRADATION"
-                        self.worklogs[f"v{i+1}"] = current_log_entry
+                        self.worklogs[f"v{i + 1}"] = current_log_entry
 
                         # Save Log and Break
                         with open(worklog_save_path, "w", encoding="utf-8") as f:
@@ -421,7 +421,7 @@ INSTRUCTION:
                         )
 
                         current_log_entry["outcome"] = "ACCEPTED_NEUTRAL_IMPROVEMENT"
-                        self.worklogs[f"v{i+1}"] = current_log_entry
+                        self.worklogs[f"v{i + 1}"] = current_log_entry
 
                         self.current_tex = new_tex
                         self.current_score = new_score
@@ -453,10 +453,10 @@ INSTRUCTION:
         print(" >> Starting dedicated formatting loop...")
         max_formatting_loops = 1
         for fmt_i in range(max_formatting_loops):
-            print(f"\n=== Formatting Iteration {fmt_i+1}/{max_formatting_loops} ===")
+            print(f"\n=== Formatting Iteration {fmt_i + 1}/{max_formatting_loops} ===")
 
             formatting_review = self._get_formatting_review(
-                final_valid_pdf_path, f"fmt_loop_{fmt_i+1}"
+                final_valid_pdf_path, f"fmt_loop_{fmt_i + 1}"
             )
 
             has_issues = False
@@ -527,7 +527,7 @@ block.
                 else:
                     new_tex = raw_response.strip()
 
-                candidate_tex_name = f"formatted_candidate_v{fmt_i+1}"
+                candidate_tex_name = f"formatted_candidate_v{fmt_i + 1}"
                 candidate_tex_path = os.path.join(
                     self.work_dir, f"{candidate_tex_name}.tex"
                 )
@@ -541,7 +541,9 @@ block.
                 compile_latex(self.work_dir, candidate_pdf_path, candidate_tex_name)
 
                 if os.path.exists(candidate_pdf_path):
-                    print(f" >> Formatting iteration {fmt_i+1} compiled successfully.")
+                    print(
+                        f" >> Formatting iteration {fmt_i + 1} compiled successfully."
+                    )
                     self.current_tex = new_tex
                     final_valid_pdf_path = candidate_pdf_path
 
@@ -549,16 +551,16 @@ block.
                         "outcome": "ACCEPTED_COMPILE_SUCCESS",
                         "formatting_feedback": formatting_review,
                     }
-                    self.format_worklogs[f"v{fmt_i+1}"] = log_entry
+                    self.format_worklogs[f"v{fmt_i + 1}"] = log_entry
                 else:
                     print(
-                        f" >> Formatting iteration {fmt_i+1} failed to compile. Skipping."
+                        f" >> Formatting iteration {fmt_i + 1} failed to compile. Skipping."
                     )
                     log_entry = {
                         "outcome": "REJECTED_COMPILE_FAILURE",
                         "formatting_feedback": formatting_review,
                     }
-                    self.format_worklogs[f"v{fmt_i+1}"] = log_entry
+                    self.format_worklogs[f"v{fmt_i + 1}"] = log_entry
 
                 format_worklog_save_path = os.path.join(
                     self.work_dir, "format_refinement_worklog.json"

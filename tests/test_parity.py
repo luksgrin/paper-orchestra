@@ -120,7 +120,9 @@ def test_refinement_pdf_with_system(both_gemini, tmp_path):
         both_gemini.models.generate_content,
         lambda: old_gemini.call_gemini_with_contents(
             contents=[
-                types.Part.from_bytes(data=pdf.read_bytes(), mime_type="application/pdf"),
+                types.Part.from_bytes(
+                    data=pdf.read_bytes(), mime_type="application/pdf"
+                ),
                 types.Part.from_text(text="refine"),
             ],
             generation_configs={"system_instruction": "SYS"},
@@ -200,7 +202,9 @@ def test_text_prompt_with_system_and_temperature(both_gemini):
             generation_configs={"temperature": 0.75, "system_instruction": "REV"},
         ),
         lambda: llm.generate(
-            LLMRequest(parts=[Part.text_part("review")], system="REV", temperature=0.75),
+            LLMRequest(
+                parts=[Part.text_part("review")], system="REV", temperature=0.75
+            ),
             model="gemini-3.1-pro-preview",
         ),
     )
@@ -214,7 +218,9 @@ def test_caption_with_base64_image(both_gemini):
         lambda: old_gemini.call_gemini_with_contents(
             contents=[
                 types.Part.from_text(text="caption it"),
-                types.Part.from_bytes(data=base64.b64decode(b64), mime_type="image/jpeg"),
+                types.Part.from_bytes(
+                    data=base64.b64decode(b64), mime_type="image/jpeg"
+                ),
             ],
             model_name="gemini-3.1-pro-preview",
             result_parsing_func=lambda r: r,

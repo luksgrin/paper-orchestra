@@ -360,7 +360,7 @@ def retrieve_few_shot_examples(
     user_prompt = f"**Target Input**\n- {target_labels[0]}: {description}\n- {target_labels[1]}: {raw_content}\n\n**Candidate Pool**\n"
 
     for idx, item in enumerate(candidate_pool):
-        user_prompt += f"Candidate {candidate_type} {idx+1}:\n"
+        user_prompt += f"Candidate {candidate_type} {idx + 1}:\n"
         user_prompt += f"- {candidate_labels[0]}: {item['id']}\n"
         user_prompt += f"- {candidate_labels[1]}: {item.get('visual_intent', item.get('caption', ''))}\n"
         user_prompt += f"- {candidate_labels[2]}: {str(item.get('content', ''))}\n\n"
@@ -467,7 +467,7 @@ def predict_figure_content(
     parts = [Part.text_part(system_prompt)]
 
     for idx, item in enumerate(examples):
-        user_prompt += f"Example {idx+1}:\n"
+        user_prompt += f"Example {idx + 1}:\n"
 
         item_content = item["content"]
         if isinstance(item_content, (dict, list)):
