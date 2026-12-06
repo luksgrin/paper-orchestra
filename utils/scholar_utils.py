@@ -17,7 +17,6 @@ import os
 import requests
 import time
 from typing import List, Dict, Union, Optional
-from thefuzz import fuzz  # type: ignore
 import datetime
 
 from dotenv import load_dotenv  # type: ignore
@@ -27,6 +26,37 @@ load_dotenv(os.path.join(cur_dir, "../.env"))
 S2_API_KEY = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
 # Never print the key itself, only whether one is configured.
 print(f"Semantic Scholar API key: {'set' if S2_API_KEY else 'not set'}")
+
+
+# --- FUZZY MATCHING ---
+
+
+def _lcs_length(a: str, b: str) -> int:
+    """Length of the longest common subsequence of a and b (by code point)."""
+    if len(a) < len(b):
+        a, b = b, a
+    prev = [0] * (len(b) + 1)
+    for ch in a:
+        cur = [0]
+        for j, other in enumerate(b):
+            cur.append(prev[j] + 1 if ch == other else max(prev[j + 1], cur[j]))
+        prev = cur
+    return prev[-1]
+
+
+def fuzz_ratio(s1: str, s2: str) -> int:
+    """Similarity of two strings as an integer from 0 to 100.
+
+    Drop-in replacement for `thefuzz.fuzz.ratio` (rapidfuzz's normalized Indel
+    similarity, rounded with Python's round()): the Indel distance is
+    len(s1) + len(s2) - 2 * LCS, normalized by len(s1) + len(s2). No
+    preprocessing is applied, as in thefuzz.
+    """
+    lensum = len(s1) + len(s2)
+    if lensum == 0:
+        return 100
+    dist = lensum - 2 * _lcs_length(s1, s2)
+    return int(round(100 * (1.0 - dist / lensum)))
 
 
 # --- SEMANTIC SCHOLAR UTILS ---
@@ -85,7 +115,7 @@ def s2_title_search(
             if not is_date_valid(r.get("publicationDate"), r.get("year"), cutoff_date):
                 continue
 
-            ratio = fuzz.ratio(title_query.lower(), r["title"].lower())
+            ratio = fuzz_ratio(title_query.lower(), r["title"].lower())
             if year_hint and r.get("year") == year_hint:
                 ratio += 10
 
