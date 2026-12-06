@@ -127,9 +127,9 @@ def test_defaults_reproduce_original_behavior(monkeypatch):
     c = cfg.OrchestraConfig()
     assert {r: str(c.role(r)) for r in cfg.ROLES} == cfg.DEFAULT_MODELS
     assert all(c.role(r).backend is None for r in cfg.ROLES)  # heuristic decides
-    assert c.image_spec() == cfg.DEFAULT_IMAGE_MODEL
+    assert c.image_spec() is None  # image generation is never on by default
     assert c.resolved()["roles"]["writer"]["backend"] == "gemini"
-    assert c.resolved()["image"]["backend"] == "gemini"
+    assert c.resolved()["image"] is None
 
 
 # --- precedence ------------------------------------------------------------------
@@ -171,14 +171,16 @@ def test_backend_precedence_with_environment(monkeypatch):
 
 
 def test_image_opt_in_rules(monkeypatch):
-    # Built-in defaults (no file), heuristic/gemini backend: on, as before.
-    assert cfg.OrchestraConfig().image_spec() == cfg.DEFAULT_IMAGE_MODEL
-    assert cfg.OrchestraConfig(backend="gemini").image_spec().backend == "gemini"
-    # Built-in defaults with a non-Gemini default backend: off.
+    # Built-in defaults (no file): off, whatever the backend.
+    assert cfg.OrchestraConfig().image_spec() is None
+    assert cfg.OrchestraConfig(backend="gemini").image_spec() is None
     assert cfg.OrchestraConfig(backend="openai").image_spec() is None
-    monkeypatch.setenv(llm.BACKEND_ENV_VAR, "claude-code")
+    monkeypatch.setenv(llm.BACKEND_ENV_VAR, "gemini")
     assert cfg.OrchestraConfig().image_spec() is None
     monkeypatch.delenv(llm.BACKEND_ENV_VAR)
+    # An [image] section turns it on.
+    on = cfg.parse_config({"image": {"backend": "gemini", "model": "img"}}, "f.toml")
+    assert on.image_spec() == "img" and on.image_spec().backend == "gemini"
     # A config file without [image]: off.
     assert cfg.parse_config({"models": {"writer": "x"}}, "f.toml").image_spec() is None
     # --image_model_name turns it on.
@@ -194,7 +196,10 @@ def test_diagram_skipped_without_image_generation(tmp_path, env, fake_latex, cap
     assert _write(base, use_plotting=True)
     out = capsys.readouterr().out
     assert "WARNING: skipping figure 'Fig Method'" in out
-    assert "no [image] model is configured" in out
+    assert "image generation is not configured" in out
+    # The warning says how to turn images on.
+    assert "[image]" in out and 'model = "gemini-3-pro-image-preview"' in out
+    assert "paper-orchestra init --backend gemini" in out
     assert not [c for c in backend.calls if c.kind == "image"]
     results = json.load(open(os.path.join(base, "plotting_results.json")))
     assert [r["figure_id"] for r in results] == ["Fig Acc"]
@@ -594,3 +599,107 @@ def test_refinement_runs_on_the_openai_backend(openai_client, tmp_path, monkeypa
     llm.generate(LLMRequest(parts=[Part.pdf(str(pdf)), Part.text_part("go")]), "gpt-5")
     sent = openai_client.chat.completions.create.call_args.kwargs["messages"][0]
     assert "EXTRACTED DRAFT" in sent["content"][0]["text"]
+
+
+# --- image generation: every entry point is opt-in --------------------------------
+
+
+def test_defaults_with_gemini_backend_skip_diagrams(tmp_path, env, fake_latex, capsys):
+    """No config file and the default (Gemini-heuristic) setup: the Gemini
+    image model is not used implicitly any more."""
+    cfg.activate(cfg.OrchestraConfig())  # the built-in defaults
+    backend = FakeBackend(Script(), images=lambda r, m: pytest.fail("no images"))
+    llm.register_backend("fake", backend)  # env routes every role to it
+    base = _base_dir(tmp_path)
+    assert _write(base, use_plotting=True)
+    assert "WARNING: skipping figure 'Fig Method'" in capsys.readouterr().out
+    assert not [c for c in backend.calls if c.kind == "image"]
+    assert _state(base)["stages"]["plotting"]["inputs"]["image_model"] is None
+
+
+def test_library_callers_default_to_no_images(monkeypatch):
+    import inspect
+
+    from methods.agents import plotting_agent
+    from methods.paper_writer_with_plotting import run_batch_writeup, write_single_paper
+    from methods.pipeline import PaperConfig, resolve_models
+
+    cfg.activate(cfg.OrchestraConfig())
+    for fn in (write_single_paper, run_batch_writeup):
+        assert inspect.signature(fn).parameters["image_model_name"].default is None
+    assert plotting_agent.PlottingAgent().image_model_name is False
+    assert plotting_agent.resolve_image_model(None) is False
+    resolved = resolve_models(
+        PaperConfig("b", "t", use_plotting=True), cfg.OrchestraConfig()
+    )
+    assert resolved.image_model_name is False
+
+
+def test_explicit_image_model_argument_turns_images_on():
+    from methods.agents import plotting_agent
+    from methods.pipeline import PaperConfig, resolve_models
+
+    cfg.activate(cfg.OrchestraConfig())
+    agent = plotting_agent.PlottingAgent(image_model_name="my-image-model")
+    assert agent.image_model_name == "my-image-model"
+    resolved = resolve_models(
+        PaperConfig("b", "t", use_plotting=True, image_model_name="my-image-model"),
+        cfg.OrchestraConfig(),
+    )
+    assert resolved.image_model_name == "my-image-model"
+    # The [image] backend, when configured, applies to an explicit model name.
+    configured = cfg.OrchestraConfig(image=cfg.Setting("other", "gemini"))
+    resolved = resolve_models(
+        PaperConfig("b", "t", use_plotting=True, image_model_name="mine"), configured
+    )
+    assert resolved.image_model_name == "mine"
+    assert resolved.image_model_name.backend == "gemini"
+
+
+def test_paper_banana_default_does_not_generate_images(fake, capsys):
+    from utils.paper_banana_utils import generate_figure_visuals
+
+    backend = fake(images=["SHOULD-NOT-BE-USED"])
+    cfg.activate(cfg.OrchestraConfig())
+    assert generate_figure_visuals("diagram", "boxes and arrows") is None
+    assert backend.calls == []
+    assert "image generation is not configured" in capsys.readouterr().out
+
+
+def test_resume_of_a_run_with_implicit_images_turns_them_off(
+    tmp_path, env, fake_latex, capsys
+):
+    """A run recorded with an image model, resumed without image generation
+    configured (as a run started under the old implicit default would be):
+    no new images, a notice, and the plotting stage reruns."""
+    images = cfg.OrchestraConfig(
+        image=cfg.Setting("img-model", "fake"), source="f.toml"
+    )
+    stages = _run_with(tmp_path, images, use_plotting=True)
+    assert stages["plotting"]["attempts"] == 1
+
+    cfg.activate(cfg.OrchestraConfig())  # no config file: built-in defaults
+    backend = FakeBackend(Script(), images=lambda r, m: pytest.fail("no images"))
+    llm.register_backend("fake", backend)
+    base = _base_dir(tmp_path)
+    capsys.readouterr()
+    assert _write(base, use_plotting=True)
+    out = capsys.readouterr().out
+    assert "NOTICE: this run used image generation (img-model)" in out
+    assert "WARNING: skipping figure 'Fig Method'" in out
+    assert not [c for c in backend.calls if c.kind == "image"]
+    state = _state(base)
+    assert state["stages"]["plotting"]["attempts"] == 2
+    assert state["stages"]["outline"]["attempts"] == 1
+    assert "image" not in state["models"]
+    results = json.load(open(os.path.join(base, "plotting_results.json")))
+    assert [r["figure_id"] for r in results] == ["Fig Acc"]
+
+
+def test_recorded_default_config_has_no_image_model():
+    """The CLI reuses a recorded default configuration on resume; that
+    configuration carries no image model, so images stay off."""
+    recorded = cfg.OrchestraConfig().to_dict()
+    assert recorded["image"] is None
+    resumed = cfg.OrchestraConfig.from_dict(recorded)
+    assert resumed.image_spec() is None
