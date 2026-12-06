@@ -131,26 +131,12 @@ def _check_backend_extras(specs):
 def _resolve_llm_config(args, previous):
     """paper-orchestra.toml (or --config) with the command-line flags applied.
 
-    A resumed run with no config file and no model/backend flags keeps the
-    configuration it was started with, like it keeps its research cutoff.
+    A resumed run with no config file keeps the configuration it was started
+    with (flags still apply on top), like it keeps its research cutoff.
     """
     try:
         config = load_config(args.config)
-        if (
-            config.source == "defaults"
-            and previous
-            and previous.get("llm_config")
-            and not any(
-                [
-                    args.backend,
-                    args.writer_model_name,
-                    args.reflection_model_name,
-                    args.plotting_model_name,
-                    args.fast_model_name,
-                    args.image_model_name,
-                ]
-            )
-        ):
+        if config.source == "defaults" and previous and previous.get("llm_config"):
             config = OrchestraConfig.from_dict(previous["llm_config"])
             print(
                 f"Using the model configuration recorded for this run ({config.source})."
