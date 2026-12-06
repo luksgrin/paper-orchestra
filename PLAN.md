@@ -150,6 +150,16 @@ The prompts in `methods/prompts/` and `autoraters/prompts/` were written for Gem
 - Commit `uv.lock`; dependencies live only in `pyproject.toml` / `uv.lock` (`requirements.txt` removed).
 - README: replace the conda instructions with `uv sync` / `uvx`; for non-uv users, `pip install -e ".[gemini]"`.
 
+### 8. Keyless literature metadata
+
+Without a key, Semantic Scholar answered 1 of 48 requests (HTTP 429 otherwise), so the literature stage verified almost no candidates on a keyless machine. `utils/literature_sources.py` adds keyless sources behind one interface (a lookup per source returning the same normalized record or a miss reason, the shared title-similarity rule and cutoff filter, per-host pacing and retries from `utils/scholar_utils.py`):
+
+- `arxiv` (export.arxiv.org, one request per 3 s, metadata CC0): abstracts always, no citation counts.
+- `openalex` (api.openalex.org, keyless budget of about 100 searches a day per IP): abstracts usually, citation counts. Lookups by DOI are free, so an arXiv record gets its citation count from OpenAlex, marked as such.
+- Order: with `SEMANTIC_SCHOLAR_API_KEY`, Semantic Scholar, arXiv, OpenAlex; without it, arXiv, then OpenAlex (unauthenticated Semantic Scholar is left out). Configurable in `[literature] sources`, part of the literature stage's input hash.
+- Records carry their source; a paper's arXiv id and DOI collapse preprint and published versions into one entry; unknown citation counts stay unknown (null), never zero; successes are cached per source.
+- BibTeX: special characters escaped; arXiv preprints as `@misc` with `eprint`; compiled against the bundled `.bst` files in the tests.
+
 ## Phases
 
 Status:
@@ -182,4 +192,5 @@ Phases 1–3 do not depend on any agent CLI. Each phase lands as its own pull re
 - **Parse reliability.** Agent CLIs add prose around answers. The repair retry may not be enough for the large LaTeX-in-JSON responses in the refinement loop until the prompts are revised.
 - **Subscription use** (what the vendors publish; not legal advice). The `claude-code` backend runs the unmodified `claude` binary with the user's own login and is meant for personal runs that the user starts and watches. Anthropic's headless documentation says `--bare`, which accepts only an API key, will become the default for `claude -p` in a future release; the keyless path may then need an opt-out flag, or may stop working. Anthropic prohibits using a Claude subscription through opencode or other third-party tools, and this project does not do that. OpenAI's documentation recommends API keys for automated `codex exec`. The API-key backends (`gemini`, `openai`) are the stable alternative.
 - **Cache staleness.** The call cache keys on the full request, so a prompt edit invalidates only the affected calls; the stage manifest must hash prompts too, or an edited prompt would be skipped.
+- **Keyless metadata limits.** OpenAlex's keyless budget (about 100 searches a day per IP address, shared with anyone browsing openalex.org from it) runs out after about one paper's worth of arXiv misses; arXiv covers preprints only. Both services may change their terms.
 - **Sandbox strength.** A subprocess with a scratch directory and stripped environment stops accidents and casual damage, not a determined escape. Stronger isolation (for example `sandbox-exec` or a container) is an option if needed.

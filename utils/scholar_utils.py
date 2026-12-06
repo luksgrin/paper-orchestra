@@ -120,7 +120,24 @@ class _Throttle:
                 self._next = until
 
 
-_THROTTLE = _Throttle()
+_THROTTLES: Dict[str, _Throttle] = {}
+_THROTTLES_LOCK = threading.Lock()
+
+
+def throttle_for(host: str) -> _Throttle:
+    """The process-wide throttle of one host (each host is paced separately)."""
+    with _THROTTLES_LOCK:
+        return _THROTTLES.setdefault(host, _Throttle())
+
+
+def reset_throttles() -> None:
+    with _THROTTLES_LOCK:
+        for throttle in _THROTTLES.values():
+            throttle.reset()
+
+
+S2_HOST = "api.semanticscholar.org"
+_THROTTLE = throttle_for(S2_HOST)
 
 
 def _retry_after_seconds(headers) -> Optional[float]:
@@ -142,35 +159,42 @@ def _retry_after_seconds(headers) -> Optional[float]:
 @dataclass
 class S2Response:
     status: str  # "ok", "rate_limited", "unavailable" or "error"
-    data: Any = None  # parsed JSON body when status == "ok"
+    data: Any = None  # parsed JSON (or the text, with parse="text") when "ok"
     detail: str = ""
     attempts: int = 0
 
 
-def s2_get(
+# A generic User-Agent; no contact details are sent to any service.
+USER_AGENT = "paper-orchestra/0.1 (literature metadata lookup)"
+
+
+def http_get(
     url: str,
     params: Dict[str, Any],
+    *,
+    host: str,
+    interval: float,
+    max_total_wait: float,
+    headers: Optional[Dict[str, str]] = None,
     timeout: float = 10,
-    max_total_wait: Optional[float] = None,
-    api_key: Optional[str] = None,
+    parse: str = "json",
+    give_up: Optional[Any] = None,
 ) -> S2Response:
-    """GET a Semantic Scholar endpoint with pacing and bounded retries.
+    """GET with per-host pacing and bounded retries.
 
-    Retries 429, 5xx and network errors; any other non-200 status is final.
-    Never raises for HTTP or network failures. The key (``api_key``, else
-    SEMANTIC_SCHOLAR_API_KEY) is sent only as a header and never logged.
+    Requests to ``host`` are spaced ``interval`` seconds apart process-wide.
+    Retries 429, 5xx and network errors with exponential backoff and jitter
+    (or Retry-After) until ``max_total_wait``; any other non-200 status is
+    final. ``give_up(response)`` may return a reason to stop retrying a 429
+    at once (e.g. a daily budget). Never raises for HTTP or network failures.
     """
-    key = api_key or _api_key()
-    headers = {"X-API-KEY": key} if key else {}
-    interval = MIN_INTERVAL_WITH_KEY if key else MIN_INTERVAL_WITHOUT_KEY
-    if max_total_wait is None:
-        max_total_wait = MAX_WAIT_WITH_KEY if key else MAX_WAIT_WITHOUT_KEY
-
+    throttle = throttle_for(host)
+    headers = {"User-Agent": USER_AGENT, **(headers or {})}
     start = _now()
     attempt = 0
     while True:
         attempt += 1
-        _THROTTLE.wait(interval)
+        throttle.wait(interval)
         retry_after = None
         try:
             rsp = requests.get(url, headers=headers, params=params, timeout=timeout)
@@ -179,12 +203,18 @@ def s2_get(
         else:
             status = rsp.status_code
             if status == 200:
+                if parse == "text":
+                    return S2Response("ok", rsp.text, attempts=attempt)
                 try:
                     return S2Response("ok", rsp.json(), attempts=attempt)
                 except ValueError:
                     return S2Response("error", None, "invalid JSON", attempt)
             if status != 429 and status < 500:
                 return S2Response("error", None, f"HTTP {status}", attempt)
+            if status == 429 and give_up is not None:
+                reason = give_up(rsp)
+                if reason:
+                    return S2Response("rate_limited", None, reason, attempt)
             retry_after = _retry_after_seconds(getattr(rsp, "headers", None))
             last = f"HTTP {status}"
 
@@ -202,13 +232,38 @@ def s2_get(
                 f"{last} after {attempt} attempts in {now - start:.0f}s",
                 attempt,
             )
-        _THROTTLE.defer(now + delay)
+        throttle.defer(now + delay)
+
+
+def s2_get(
+    url: str,
+    params: Dict[str, Any],
+    timeout: float = 10,
+    max_total_wait: Optional[float] = None,
+    api_key: Optional[str] = None,
+) -> S2Response:
+    """GET a Semantic Scholar endpoint with pacing and bounded retries (see
+    http_get). The key (``api_key``, else SEMANTIC_SCHOLAR_API_KEY) is sent
+    only as a header and never logged."""
+    key = api_key or _api_key()
+    if max_total_wait is None:
+        max_total_wait = MAX_WAIT_WITH_KEY if key else MAX_WAIT_WITHOUT_KEY
+    return http_get(
+        url,
+        params,
+        host=S2_HOST,
+        interval=MIN_INTERVAL_WITH_KEY if key else MIN_INTERVAL_WITHOUT_KEY,
+        max_total_wait=max_total_wait,
+        headers={"X-API-KEY": key} if key else {},
+        timeout=timeout,
+    )
 
 
 # --- SEMANTIC SCHOLAR TITLE SEARCH ---
 
 S2_SEARCH_FIELDS = (
-    "title,authors,venue,year,abstract,citationCount,journal,publicationDate"
+    "title,authors,venue,year,abstract,citationCount,journal,publicationDate,"
+    "externalIds,url"
 )
 MATCH_THRESHOLD = 70  # accepted when the score (+10 for a matching year) is above
 
@@ -266,44 +321,57 @@ def s2_lookup(
         if rsp.status != "ok":
             return S2Lookup(None, rsp.status, rsp.detail)
         results = (rsp.data or {}).get("data") or []
-        if not results:
-            return S2Lookup(None, NO_MATCH, "no search results")
-
-        best_match = None
-        highest_ratio = 0
-        best_excluded = 0  # best score among results after the cutoff date
-        best_seen = (0, None)
-
-        for r in results:
-            if not r.get("title"):
-                continue
-            ratio = fuzz_ratio(title_query.lower(), r["title"].lower())
-            if year_hint and r.get("year") == year_hint:
-                ratio += 10
-            if ratio > best_seen[0]:
-                best_seen = (ratio, r["title"])
-            if not _is_date_valid(r.get("publicationDate"), r.get("year"), cutoff_date):
-                best_excluded = max(best_excluded, ratio)
-                continue
-
-            if ratio > highest_ratio:
-                highest_ratio = ratio
-                best_match = r
-
-        if highest_ratio > MATCH_THRESHOLD:
-            return S2Lookup(best_match, FOUND)
-        if best_excluded > MATCH_THRESHOLD:
-            return S2Lookup(None, AFTER_CUTOFF, f"published after {cutoff_date}")
-        if best_seen[1] is None:
-            return S2Lookup(None, NO_MATCH, "no titled results")
-        return S2Lookup(
-            None,
-            BELOW_THRESHOLD,
-            f"best: {best_seen[1]!r} (score {best_seen[0]})",
-        )
+        lookup = match_results(title_query, year_hint, cutoff_date, results)
+        if lookup.paper is not None:
+            lookup.paper.setdefault("source", "semantic_scholar")
+        return lookup
     except Exception as e:
         print(f"      ⚠️ S2 Error for '{title_query}': {e}")
         return S2Lookup(None, ERROR, str(e))
+
+
+def match_results(
+    title_query: str, year_hint: Optional[int], cutoff_date: Optional[str], results
+) -> S2Lookup:
+    """The acceptance rule shared by every metadata source: the best result
+    by title similarity (+10 when the year matches the hint) among those
+    published before the cutoff, accepted when its score is above
+    MATCH_THRESHOLD. Results are dicts with title, year and publicationDate."""
+    if not results:
+        return S2Lookup(None, NO_MATCH, "no search results")
+
+    best_match = None
+    highest_ratio = 0
+    best_excluded = 0  # best score among results after the cutoff date
+    best_seen = (0, None)
+
+    for r in results:
+        if not r.get("title"):
+            continue
+        ratio = fuzz_ratio(title_query.lower(), r["title"].lower())
+        if year_hint and r.get("year") == year_hint:
+            ratio += 10
+        if ratio > best_seen[0]:
+            best_seen = (ratio, r["title"])
+        if not _is_date_valid(r.get("publicationDate"), r.get("year"), cutoff_date):
+            best_excluded = max(best_excluded, ratio)
+            continue
+
+        if ratio > highest_ratio:
+            highest_ratio = ratio
+            best_match = r
+
+    if highest_ratio > MATCH_THRESHOLD:
+        return S2Lookup(best_match, FOUND)
+    if best_excluded > MATCH_THRESHOLD:
+        return S2Lookup(None, AFTER_CUTOFF, f"published after {cutoff_date}")
+    if best_seen[1] is None:
+        return S2Lookup(None, NO_MATCH, "no titled results")
+    return S2Lookup(
+        None,
+        BELOW_THRESHOLD,
+        f"best: {best_seen[1]!r} (score {best_seen[0]})",
+    )
 
 
 def s2_title_search(

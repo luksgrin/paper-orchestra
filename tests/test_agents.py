@@ -288,9 +288,9 @@ def test_literature_review_agent(fake, tmp_path, monkeypatch):
             "journal": None,
         }
 
-    monkeypatch.setattr(
-        lit, "s2_lookup", lambda *a: S2Lookup(s2_title_search(*a), "found")
-    )
+    from tests.conftest import install_sources
+
+    install_sources(monkeypatch, lambda *a: S2Lookup(s2_title_search(*a), "found"))
 
     def respond(req, model):
         if req.web_search:

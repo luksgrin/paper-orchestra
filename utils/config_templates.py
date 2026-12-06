@@ -138,4 +138,12 @@ judge = {_value(s["judge"])}
 # for figures (relative paths are relative to this file). Without it the
 # figure agents work without examples.
 # reference_dir = "../PaperBanana"
+
+[literature]
+# Where the literature stage looks up paper metadata (title match, authors,
+# date, venue, abstract, citation count), tried in this order. Sources:
+# "semantic_scholar" (needs SEMANTIC_SCHOLAR_API_KEY in practice), "arxiv"
+# and "openalex" (both keyless). Unset: Semantic Scholar first when the key
+# is set, then arXiv, then OpenAlex.
+# sources = ["arxiv", "openalex"]
 """
