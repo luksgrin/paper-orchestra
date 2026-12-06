@@ -24,6 +24,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from utils import llm  # noqa: E402
+from utils import scholar_utils  # noqa: E402
 from utils.llm import retry as llm_retry  # noqa: E402
 from utils.llm.backends import gemini_backend, openai_backend  # noqa: E402
 from utils.llm.backends.fake_backend import FakeBackend  # noqa: E402
@@ -48,10 +49,13 @@ def _isolate(monkeypatch):
         "OPENAI_API_KEY",
         "VERTEX_AI_PROJECT",
         "VERTEX_AI_LOCATION",
+        "SEMANTIC_SCHOLAR_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
     sleeps = []
     monkeypatch.setattr(llm_retry, "_sleep", sleeps.append)
+    monkeypatch.setattr(scholar_utils, "_sleep", sleeps.append)
+    scholar_utils._THROTTLE.reset()
     monkeypatch.setattr(gemini_backend, "_sleep", sleeps.append)
     monkeypatch.setattr(gemini_backend, "_genai_client", None)
     monkeypatch.setattr(openai_backend, "_openai_client", None)

@@ -28,6 +28,7 @@ from utils.config import model_for
 from utils.pdf_utils import get_paper_references_from_pdf, load_paper
 from utils.common_utils import create_log_folder
 from utils.content_parsing_utils import extract_paper_title_from_citation
+from utils.scholar_utils import s2_get
 from utils import llm
 from utils.llm import LLMRequest, Part
 
@@ -84,6 +85,7 @@ class ReferenceF1V1Evaluator:
         # Semantic Scholar API endpoint
         self.S2_SEARCH_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
         self.headers = {"X-API-KEY": api_key} if api_key else {}
+        self._api_key = api_key
         self.model_name = model_name
 
         if not log_folder:
@@ -125,21 +127,23 @@ class ReferenceF1V1Evaluator:
         params = {"query": paper_title, "limit": 1, "fields": "paperId,title"}
 
         try:
-            response = requests.get(
-                self.S2_SEARCH_URL, headers=self.headers, params=params, timeout=20
+            # Paced and retried (429, 5xx, network errors) with a bounded wait.
+            response = s2_get(
+                self.S2_SEARCH_URL, params=params, timeout=20, api_key=self._api_key
             )
 
-            if response.status_code == 200:
-                data = response.json()
+            if response.status == "ok":
+                data = response.data
                 if data["total"] > 0 and data["data"]:
                     return {
                         "fetched_paper_id": data["data"][0]["paperId"],
                         "fetched_paper_title": data["data"][0]["title"],
                     }
-            elif response.status_code == 429:
-                print("Rate limit hit. Sleeping for 2 seconds...")
-                time.sleep(2)
-                return self._fetch_paper_id(paper_title)
+            else:
+                print(
+                    f"Semantic Scholar lookup failed for ref: {paper_title}... "
+                    f"-> {response.status} ({response.detail})"
+                )
 
         except Exception as e:
             print(f"Error fetching ID for ref: {paper_title}... -> {e}")
@@ -169,8 +173,7 @@ class ReferenceF1V1Evaluator:
             else:
                 ids_list.append(filler)
                 titles_list.append(filler)
-
-            time.sleep(0.5)
+            # (s2_get paces requests process-wide.)
 
         return ids_set, ids_list, titles_list
 
