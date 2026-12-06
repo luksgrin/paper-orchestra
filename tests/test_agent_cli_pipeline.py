@@ -117,7 +117,7 @@ def test_pipeline_runs_every_stage_through_claude_code(
         assert len(run.files) == len(file_parts), label
         for name in run.files:
             assert f"./{name}" in run.stdin
-        for part, name in zip(file_parts, sorted(run.files)):
+        for part, name in zip(file_parts, sorted(run.files), strict=True):
             assert run.files[name] == part.read_bytes()
         # The system text reaches --system-prompt after the agent framing.
         system = argv[argv.index("--system-prompt") + 1]
