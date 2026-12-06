@@ -13,15 +13,12 @@ dependencies = [
     "json-repair",      # utils/paper_banana_utils.py
     "matplotlib",       # utils/paper_banana_utils.py (also the runtime for model-written plot code)
     "numpy",            # utils/pdf_utils.py, autoraters/agent_review.py
-    "opencv-python",    # utils/pdf_utils.py (cv2.imwrite), utils/openai_utils.py
     "pydantic",         # methods/agents/literature_review_agent.py
-    "pymupdf",          # utils/pdf_utils.py
-    "pymupdf4llm",      # utils/pdf_utils.py (imported, not otherwise used)
+    "pymupdf",          # utils/pdf_utils.py (PDF text, page rendering, PNG writing)
     "pypdf",            # utils/pdf_utils.py (fallback PDF text extraction)
     "python-dotenv",    # .env loading in utils/ and the CLI
     "requests",         # utils/scholar_utils.py
     "rich",             # utils/pdf_utils.py
-    "thefuzz",          # utils/scholar_utils.py
     "tqdm",             # methods/paper_writer*.py
 ]
 
@@ -29,8 +26,7 @@ dependencies = [
 gemini = ["google-genai"]
 openai = ["openai"]
 frontend = ["streamlit"]
-eval = ["joblib"]       # autoraters/citation_f1.py
-all = ["paper-orchestra[gemini,openai,frontend,eval]"]
+all = ["paper-orchestra[gemini,openai,frontend]"]
 
 [dependency-groups]
 dev = [

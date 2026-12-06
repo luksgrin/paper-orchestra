@@ -36,7 +36,6 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     | `gemini` | `google-genai` | Gemini models (the defaults) |
     | `openai` | `openai` | OpenAI models |
     | `frontend` | `streamlit` | The interactive demo in `frontend/` |
-    | `eval` | `joblib` | The autoraters in `autoraters/` |
     | `all` | all of the above | Everything |
 
     Pass one `--extra` per extra (`uv sync --extra gemini --extra frontend`), or `uv sync --all-extras`. Dependencies are declared only in `pyproject.toml` and pinned in `uv.lock`.
