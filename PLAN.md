@@ -20,7 +20,7 @@ uvx --from . paper-orchestra \
 - **Stay in Python.** No Rust rewrite; the pipeline needs Python (matplotlib `exec`) and TeX at runtime regardless.
 - **Use uv for packaging and running.** `pyproject.toml` + `uv.lock`, optional extras, a console entry point.
 - **Adapter, not inversion.** The Python pipeline stays the orchestrator; the agent CLI is one more backend behind a provider interface.
-- **Figures are code-rendered unless image generation is explicitly configured.** Image generation runs only when `paper-orchestra.toml` has an `[image]` section (or `--image_model_name` is given). The one exception keeps existing Gemini users working: with no config file and a Gemini (or heuristic) backend, the old Gemini image model stays on.
+- **Figures are code-rendered unless image generation is explicitly configured.** Image generation runs only when `paper-orchestra.toml` has an `[image]` section, `--image_model_name` is given, or a library caller passes an image model. There is no implicit default, not even with no config file and a Gemini backend (owner decision; the earlier exception for that case was removed).
 - **The user chooses the models.** Which model does which job is the user's decision (their plan, their budget); the project only ships suggestions via `paper-orchestra init`.
 - **Runs must be resumable.** An interrupted run continues from its intermediate files instead of starting over.
 - **Prompts get revised for current models.** One backend-neutral prompt set, checked against the models people use today, not only Gemini 3.1 Pro.

@@ -148,7 +148,7 @@ reference_dir = "../PaperBanana"   # optional few-shot reference data for figure
 
 - A model of `"default"` (or `""`) lets an agent-CLI backend use its own default model; the `gemini` and `openai` backends need an explicit name.
 - Command-line flags win over the file: `--writer_model_name`, `--reflection_model_name`, `--plotting_model_name`, `--fast_model_name`, `--image_model_name` (turns image generation on) and `--backend` (applies to every role; `[image]` keeps its own backend).
-- Image generation is opt-in. Without an `[image]` section, plots are still drawn from code, but figures planned as diagrams are skipped with a warning and the paper is written without them. With no config file at all and a Gemini (or unspecified) backend, image generation stays on with the Gemini image model, as before.
+- Image generation is opt-in, whatever the backend: it runs only with an `[image]` section (the `paper-orchestra init --backend gemini` template has one) or `--image_model_name`. Without it, plots are still drawn from code, but figures planned as diagrams are skipped with a warning and the paper is written without them. This includes runs with no config file: the Gemini image model is no longer used implicitly, and a resumed run that used it is told so and redoes its plotting without it.
 - The resolved models are printed at start and recorded in `run_state.json`. Changing a role's model or backend reruns the stages that use it when you resume; a resumed run without a config file keeps the configuration it started with.
 
 ### Running with a coding-agent CLI (no API key)
