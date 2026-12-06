@@ -22,12 +22,17 @@ received. The request shapes mirror the migrated call sites.
 
 import base64
 import os
+import sys
+import types as _pytypes
 
 import pytest
 
 pytest.importorskip("google.genai")
 pytest.importorskip("openai")
-pytest.importorskip("cv2")
+
+# The verbatim legacy openai_utils.py imports cv2 without using it; opencv is
+# no longer a dependency, so stand in an empty module for that import.
+sys.modules.setdefault("cv2", _pytypes.ModuleType("cv2"))
 
 from google.genai import types  # noqa: E402
 
