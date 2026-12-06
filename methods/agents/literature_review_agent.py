@@ -175,27 +175,30 @@ class HybridLiteratureAgent:
 
         self._safe_print(f"   🔎 Phase 1a: Google Candidates Discovery (MaxPool=10)...")
         all_candidates_with_tasks = []
+        candidates_by_task = {}
 
         with ThreadPoolExecutor(max_workers=10) as executor:  # Fast for Google Search!
             future_to_task = {
                 executor.submit(
                     self._process_search_task_google, task, outline, cutoff_date
-                ): task
-                for task in active_tasks
+                ): (idx, task)
+                for idx, task in enumerate(active_tasks)
             }
             for future in as_completed(future_to_task):
-                task = future_to_task[future]
+                idx, task = future_to_task[future]
                 try:
-                    cands = future.result()
-                    if cands:
-                        for cand_item in cands:
-                            all_candidates_with_tasks.append(
-                                {"cand": cand_item, "task": task}
-                            )
+                    candidates_by_task[idx] = future.result()
                 except Exception as exc:
                     self._safe_print(
                         f"      ❌ Google Search failed for '{task['focus'][:20]}...': {exc}"
                     )
+
+        # Enrich in task order, not completion order, so that the paper list,
+        # citation keys and the writer's prompt are the same on every run
+        # (a resumed run then replays the writer call from the cache).
+        for idx, task in enumerate(active_tasks):
+            for cand_item in candidates_by_task.get(idx) or []:
+                all_candidates_with_tasks.append({"cand": cand_item, "task": task})
 
         self._safe_print(
             f"   📊 Phase 1b: Semantic Scholar Enrichment (Rate-limited, sequential)..."
@@ -282,7 +285,9 @@ class HybridLiteratureAgent:
         # Introduction
         intro_strat = plan.get("introduction_strategy", {})
         intro_keys = section_to_keys.get("Introduction", [])
-        intro_strat["citation_candidates"] = list(set(intro_keys))
+        # De-duplicate keeping first-seen order (a set's order varies between
+        # processes, which would change the downstream prompts on resume).
+        intro_strat["citation_candidates"] = list(dict.fromkeys(intro_keys))
 
         # Related Work
         rw_strat = plan.get("related_work_strategy", {})
@@ -336,7 +341,14 @@ class HybridLiteratureAgent:
                 return
 
         try:
-            s2_data = s2_title_search(cand_title, cand_year, cutoff_date)
+            # Cached with the model calls (when caching is on), so a resumed
+            # run sees the same Semantic Scholar data and builds the same
+            # writer prompt.
+            s2_data = llm.cache.memoize_json(
+                "semantic_scholar",
+                ["s2_title_search", cand_title, cand_year, cutoff_date],
+                lambda: s2_title_search(cand_title, cand_year, cutoff_date),
+            )
 
             if s2_data:
                 if not self._is_paper_allowed(s2_data, cutoff_date):

@@ -223,7 +223,7 @@ class PlottingAgent:
 
         plotting_plan = outline_data.get("plotting_plan", [])
 
-        results = []
+        results_by_index = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
             futures = {
                 executor.submit(
@@ -233,19 +233,21 @@ class PlottingAgent:
                     self.model_name,
                     self.image_model_name,
                     self.max_critic_rounds,
-                ): plan
-                for plan in plotting_plan
+                ): (idx, plan)
+                for idx, plan in enumerate(plotting_plan)
             }
             for future in concurrent.futures.as_completed(futures):
+                idx, plan = futures[future]
                 try:
-                    res = future.result()
-                    results.append(res)
+                    results_by_index[idx] = future.result()
                 except Exception as e:
-                    plan = futures[future]
                     import traceback
 
                     print(f"[ERROR] Failed processing {plan.get('figure_id')}: {e}")
                     traceback.print_exc()
+        # Keep the plan's order (not completion order) so downstream prompts
+        # are identical on every run and a resumed run replays from the cache.
+        results = [results_by_index[i] for i in sorted(results_by_index)]
 
         if output_filepath:
             output_dir = os.path.dirname(output_filepath)
