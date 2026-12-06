@@ -70,7 +70,7 @@ class FakeBackend:
             if not script:
                 raise AssertionError("FakeBackend ran out of scripted responses.")
             item = script.pop(0)
-        if isinstance(item, Exception):
+        if isinstance(item, BaseException):
             raise item
         return item
 

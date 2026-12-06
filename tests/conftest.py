@@ -27,6 +27,7 @@ def _isolate(monkeypatch):
         llm.BACKEND_ENV_VAR,
         llm.CACHE_DIR_ENV_VAR,
         "SOURCE_DATE_EPOCH",
+        "_PAPER_ORCHESTRA_SET_SOURCE_DATE_EPOCH",
         "FORCE_SOURCE_DATE",
         "GEMINI_API_KEY",
         "OPENAI_API_KEY",
