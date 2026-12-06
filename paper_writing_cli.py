@@ -13,10 +13,132 @@
 # limitations under the License.
 
 import argparse
+import importlib.util
 import sys
 import os
 import shutil
 from datetime import datetime
+from pathlib import Path
+
+# Optional extras of the `paper-orchestra` package, keyed by the top-level
+# module they provide. Used to turn a missing SDK into an install hint.
+_EXTRA_FOR_MODULE = {
+    "google": "gemini",
+    "openai": "openai",
+    "streamlit": "frontend",
+    "joblib": "eval",
+}
+_MODULE_FOR_EXTRA = {"gemini": "google.genai", "openai": "openai"}
+
+# Where the LaTeX templates live: `templates/` in a repo checkout, or
+# `paper_orchestra_templates/` next to this module in an installed wheel.
+_TEMPLATE_ROOTS = [
+    Path(__file__).resolve().parent / "templates",
+    Path(__file__).resolve().parent / "paper_orchestra_templates",
+]
+
+
+def _install_hint(extra: str, module: str, reason: str = "", extras=None) -> str:
+    extras = sorted(set(extras or []) | {extra})
+    return (
+        f"Error: the Python module '{module}' is not installed; it comes with the "
+        f"'{extra}' extra of paper-orchestra.{reason}\n"
+        "Install it with one of:\n"
+        f"  uv sync {' '.join('--extra ' + e for e in extras)}    (repo checkout)\n"
+        f"  uvx --from '.[{','.join(extras)}]' paper-orchestra ...    (one-off run from the repo)\n"
+        f"  pip install -e '.[{','.join(extras)}]'    (pip, from the repo)"
+    )
+
+
+def _is_openai_model(model_name: str) -> bool:
+    # Same routing heuristic as utils/llm_backend_utils.py.
+    name = model_name.lower()
+    return "gpt" in name or "o1" in name or "o3" in name
+
+
+def _module_available(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def _backend_extras(models):
+    return {"openai" if _is_openai_model(m) else "gemini" for m in models}
+
+
+def _check_backend_extras(models):
+    """Exits with an install hint if a selected model's SDK is missing."""
+    needed = _backend_extras(models)
+    for model in models:
+        extra = "openai" if _is_openai_model(model) else "gemini"
+        module = _MODULE_FOR_EXTRA[extra]
+        if not _module_available(module):
+            print(
+                _install_hint(
+                    extra, module, f" Model '{model}' needs it.", extras=needed
+                ),
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
+
+def _import_write_single_paper(use_plotting: bool, models=()):
+    """Imports the pipeline, turning a missing optional SDK into an install hint."""
+    try:
+        if use_plotting:
+            from methods.paper_writer_with_plotting import write_single_paper
+        else:
+            from methods.paper_writer import write_single_paper
+    except ModuleNotFoundError as e:
+        top = (e.name or "").split(".")[0]
+        extra = _EXTRA_FOR_MODULE.get(top)
+        if extra is None:
+            raise
+        print(
+            _install_hint(
+                extra,
+                e.name,
+                " The pipeline currently imports this SDK at startup, even when "
+                "the selected models do not use it.",
+                extras=_backend_extras(models),
+            ),
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    return write_single_paper
+
+
+def _resolve_template_dir(template_dir: str) -> str:
+    """Returns template_dir if it exists, else the bundled template of that name.
+
+    Lets `--latex_template_dir templates/cvpr2025` (or just `cvpr2025`) work
+    when the CLI runs outside the repo, e.g. through `uvx`.
+    """
+    if os.path.isdir(template_dir):
+        return template_dir
+    name = Path(template_dir)
+    if name.parts and name.parts[0] == "templates":
+        name = Path(*name.parts[1:])
+    if str(name) not in ("", "."):
+        for root in _TEMPLATE_ROOTS:
+            if (root / name).is_dir():
+                return str(root / name)
+    available = sorted(
+        {
+            p.name
+            for root in _TEMPLATE_ROOTS
+            if root.is_dir()
+            for p in root.iterdir()
+            if p.is_dir()
+        }
+    )
+    print(
+        f"Error: LaTeX template directory '{template_dir}' does not exist. "
+        f"Bundled templates: {', '.join(available) or 'none found'}.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
 
 def main():
@@ -89,6 +211,13 @@ def main():
 
     args = parser.parse_args()
 
+    # Load API keys from a .env in the current directory. The utils modules
+    # also load the .env at the repo root, which is the same file when run
+    # from a checkout; this makes .env work for installed/uvx runs too.
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(os.getcwd(), ".env"))
+
     if args.research_cutoff is None:
         args.research_cutoff = datetime.now().strftime("%Y-%m")
 
@@ -97,6 +226,14 @@ def main():
             f"Error: Raw materials directory '{args.raw_materials_dir}' does not exist."
         )
         sys.exit(1)
+
+    args.latex_template_dir = _resolve_template_dir(args.latex_template_dir)
+
+    models = [args.writer_model_name, args.reflection_model_name]
+    if args.use_plotting:
+        models += [args.plotting_model_name, args.image_model_name]
+    _check_backend_extras(models)
+    write_single_paper = _import_write_single_paper(args.use_plotting, models)
 
     if args.output_dir:
         base_dir = args.output_dir
@@ -139,8 +276,6 @@ def main():
             print("=" * 80 + "\n")
 
     if args.use_plotting:
-        from methods.paper_writer_with_plotting import write_single_paper
-
         print(f"🚀 Starting Paper Generation (WITH PLOTTING) in {base_dir}")
         write_single_paper(
             base_dir=base_dir,
@@ -155,8 +290,6 @@ def main():
             plotting_max_critic_rounds=args.plotting_max_critic_rounds,
         )
     else:
-        from methods.paper_writer import write_single_paper
-
         provided_figures_dir = os.path.join(args.raw_materials_dir, "figures")
         print(
             f"🚀 Starting Paper Generation (WITHOUT PLOTTING), with figures stored in {provided_figures_dir}"

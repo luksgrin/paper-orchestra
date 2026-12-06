@@ -1,0 +1,70 @@
+[project]
+name = "paper-orchestra"
+version = "0.1.0"
+description = "A multi-agent framework for automated AI research paper writing."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+# Core: everything a pipeline run imports, whichever LLM backend is used.
+# The LLM SDKs are optional extras (see below).
+dependencies = [
+    "json-repair",      # utils/paper_banana_utils.py
+    "matplotlib",       # utils/paper_banana_utils.py (also the runtime for model-written plot code)
+    "numpy",            # utils/pdf_utils.py, autoraters/agent_review.py
+    "opencv-python",    # utils/pdf_utils.py (cv2.imwrite), utils/openai_utils.py
+    "pydantic",         # methods/agents/literature_review_agent.py
+    "pymupdf",          # utils/pdf_utils.py
+    "pymupdf4llm",      # utils/pdf_utils.py (imported, not otherwise used)
+    "pypdf",            # utils/pdf_utils.py (fallback PDF text extraction)
+    "python-dotenv",    # .env loading in utils/ and the CLI
+    "requests",         # utils/scholar_utils.py
+    "rich",             # utils/pdf_utils.py
+    "thefuzz",          # utils/scholar_utils.py
+    "tqdm",             # methods/paper_writer*.py
+]
+
+[project.optional-dependencies]
+gemini = ["google-genai"]
+openai = ["openai"]
+frontend = ["streamlit"]
+eval = ["joblib"]       # autoraters/citation_f1.py
+all = ["paper-orchestra[gemini,openai,frontend,eval]"]
+
+[project.scripts]
+paper-orchestra = "paper_writing_cli:main"
+
+[project.urls]
+Homepage = "https://github.com/luksgrin/paper-orchestra"
+Repository = "https://github.com/luksgrin/paper-orchestra"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# Flat layout: the top-level packages are shipped as-is (they have no
+# __init__.py and are imported as namespace packages), plus the CLI module.
+# The LaTeX templates are shipped as data so that `uvx --from . paper-orchestra`
+# can resolve `--latex_template_dir templates/cvpr2025` outside the repo.
+# (`include`, not `force-include`, for the code: an editable install must not
+# carry a stale copy of paper_writing_cli.py that shadows the checkout.)
+[tool.hatch.build.targets.wheel]
+include = ["methods", "utils", "autoraters", "paper_writing_cli.py"]
+exclude = ["**/__pycache__"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"templates" = "paper_orchestra_templates"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "methods",
+    "utils",
+    "autoraters",
+    "templates",
+    "frontend",
+    "paper_writing_cli.py",
+    "paper_writing_cli.sh",
+    "requirements.txt",
+    "README.md",
+    "LICENSE",
+]
