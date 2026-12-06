@@ -360,8 +360,8 @@ def handle_live_execution(
                         "True",
                         "--plotting_model_name",
                         selected_model,
-                        "--image_model_name",
-                        "gemini-3-pro-image-preview",
+                        # Image generation is opt-in: it follows the
+                        # [image] section of paper-orchestra.toml, if any.
                     ]
                 )
 

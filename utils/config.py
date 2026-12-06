@@ -17,8 +17,9 @@
 The user decides which models the pipeline spends their resources on; the
 project only ships suggestions (``paper-orchestra init``). Lookup order for
 the file: ``--config PATH``, then ``./paper-orchestra.toml``, then built-in
-defaults that reproduce the original behavior (Gemini model names, backend
-chosen by the model-name heuristic, Gemini image generation on).
+defaults (the original Gemini model names, backend chosen by the
+model-name heuristic). Image generation is never on by default: it needs an
+[image] section or --image_model_name.
 
 Schema::
 
@@ -82,7 +83,18 @@ DEFAULT_MODELS = {
     "fast": "gemini-3-flash-preview",
     "judge": "gemini-3.1-pro-preview",
 }
+# Suggested in the gemini init template only; never used implicitly.
 DEFAULT_IMAGE_MODEL = "gemini-3-pro-image-preview"
+
+# How to turn image generation on, for warnings and notices.
+IMAGE_OPT_IN_HINT = (
+    "To generate diagrams, add to paper-orchestra.toml:\n"
+    "    [image]\n"
+    '    backend = "gemini"\n'
+    f'    model = "{DEFAULT_IMAGE_MODEL}"\n'
+    "(or start from `paper-orchestra init --backend gemini`, whose template "
+    "has this section), or pass --image_model_name."
+)
 
 _TOP_KEYS = {"backend", "max_concurrency", "models", "image", "plotting"}
 
@@ -125,17 +137,13 @@ class OrchestraConfig:
     def image_spec(self) -> Optional[ModelSpec]:
         """The image model, or None when image generation is off.
 
-        Off unless configured, except with the built-in defaults (no config
-        file) and a Gemini (or heuristic) default backend, where it stays on
-        as it always was.
+        Image generation is opt-in everywhere: it is on only when configured,
+        by an [image] section or the --image_model_name flag. There is no
+        built-in image model, whatever the backend.
         """
         if self.image is not None:
             return ModelSpec(self.image.model, self.image.backend)
-        if self.image_explicit or self.source != "defaults":
-            return None
-        if self.default_backend() not in (None, "gemini"):
-            return None
-        return ModelSpec(DEFAULT_IMAGE_MODEL, self.default_backend())
+        return None
 
     def resolved(self) -> dict:
         """Roles and image as (model, resolved backend): what runs."""
