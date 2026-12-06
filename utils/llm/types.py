@@ -87,6 +87,16 @@ class RunStopError(RuntimeError):
     reason = "stop"
 
 
+class RequestRefusedError(RuntimeError):
+    """The model provider refused this particular request (e.g. a safety or
+    usage-policy filter flagged the prompt).
+
+    Not retried: sending the identical request again gets the same answer.
+    Unlike a ``RunStopError`` it does not stop the run, since other requests
+    may be fine; the fix is to change the prompt that was refused.
+    """
+
+
 class UsageLimitError(RunStopError):
     """The backend hit a usage limit or quota; waiting, not retrying, helps.
 

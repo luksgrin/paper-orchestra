@@ -636,11 +636,17 @@ def _run_stage(state: RunState, stage: Stage, input_hash: str, summary: dict) ->
             finished_at=finished,
             duration_sec=finished - started,
         )
+        if isinstance(error, llm.RequestRefusedError):
+            # The provider refused a prompt this stage sends; rerunning the
+            # stage would send it again. The prompt has to change.
+            print(
+                f"[Stage {stage.name}] Not retrying: the model provider refused "
+                f"a request this stage makes ({error})."
+            )
+            break
         if attempt < MAX_STAGE_ATTEMPTS:
             print(f"[Stage {stage.name}] Trying the stage again...")
-    print(
-        f"Stage '{stage.name}' failed after {MAX_STAGE_ATTEMPTS} attempts. Stop here."
-    )
+    print(f"Stage '{stage.name}' failed after {attempt} attempt(s). Stop here.")
     return "failed"
 
 

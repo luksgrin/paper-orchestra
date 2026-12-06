@@ -79,6 +79,7 @@ from utils.llm.types import (
     LLMRequest,
     ModelSpec,
     Part,
+    RequestRefusedError,
     RunStopError,
     UsageLimitError,
 )
@@ -88,6 +89,7 @@ __all__ = [
     "CACHE_DIR_ENV_VAR",
     "UsageLimitError",
     "RunStopError",
+    "RequestRefusedError",
     "FatalBackendError",
     "stop_error",
     "reset_stop",
