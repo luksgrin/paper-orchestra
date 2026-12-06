@@ -3,6 +3,8 @@
 <div align="center"><sup>1</sup>Google Cloud AI Research</div>
 <br><br>
 
+> **About this fork:** this repository is an independently maintained fork of [google-research/paper-orchestra](https://github.com/google-research/paper-orchestra), with modifications (coding-agent backends, resumable runs, uv packaging). It is not affiliated with or endorsed by Google. Like the original, it is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)).
+
 PaperOrchestra is a multi-agent framework for automated AI research paper writing. It flexibly transforms unconstrained pre-writing materials (ideas and experimental logs) into submission-ready LaTeX manuscripts, including comprehensive literature synthesis and generated visuals, such as plots and conceptual diagrams.
 
 Acting like an orchestrated team of specialized agents, it handles outline generation, literature review, section writing, content refinement, and plotting to close the gap between raw research materials and submission ready papers.
