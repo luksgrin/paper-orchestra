@@ -22,7 +22,10 @@ from utils.pdf_utils import compile_latex, load_paper, pdf_to_grid_images
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_json_latex_response
 
-from autoraters.agent_review import perform_review_agentreview
+from autoraters.agent_review import (
+    ReviewUnavailableError,
+    perform_review_agentreview,
+)
 
 from methods.prompts.content_refinement_agent import (
     content_refinement_agent_system_prompt,
@@ -100,6 +103,11 @@ class ContentRefinementAgent:
                 json.dump(review, f, indent=4)
 
             return review, float(score)
+        except ReviewUnavailableError:
+            # No review at all: scoring the draft 0 and carrying on would
+            # make every comparison meaningless. Fail the stage instead.
+            print(f" >> [Reviewer] No review obtained for {iteration_label} paper.")
+            raise
         except Exception as e:
             print(f" >> [Reviewer] Error generating review: {e}")
             traceback.print_exc()
@@ -432,6 +440,8 @@ INSTRUCTION:
                         # Save Log and Continue loop
                         with open(worklog_save_path, "w", encoding="utf-8") as f:
                             json.dump(self.worklogs, f, indent=4)
+            except ReviewUnavailableError:
+                raise  # reaches the stage runner (see _get_peer_review)
             except Exception as e:
                 print(f" >> Error during refinement loop: {e}")
                 traceback.print_exc()
