@@ -145,8 +145,8 @@ The prompts in `methods/prompts/` and `autoraters/prompts/` were written for Gem
 - Extras: `gemini` (`google-genai`), `openai` (`openai`), `frontend` (`streamlit`), `eval` (autorater-only packages), `all`.
 - SDK imports become lazy inside their backend modules so a missing extra raises a clear "install `paper-orchestra[gemini]`" error instead of an `ImportError` at startup.
 - Audit and drop unused or overlapping packages (`pyOpenSSL`, `joblib`, `thefuzz`, the three PDF libraries, `opencv-python`).
-- Commit `uv.lock`; keep `requirements.txt` generated from it for pip users.
-- README: replace the conda instructions with `uv sync` / `uvx`, keep the old path documented.
+- Commit `uv.lock`; dependencies live only in `pyproject.toml` / `uv.lock` (`requirements.txt` removed).
+- README: replace the conda instructions with `uv sync` / `uvx`; for non-uv users, `pip install -e ".[gemini]"`.
 
 ## Phases
 

@@ -70,7 +70,6 @@ include = [
     "frontend",
     "paper_writing_cli.py",
     "paper_writing_cli.sh",
-    "requirements.txt",
     "README.md",
     "LICENSE",
 ]
