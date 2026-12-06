@@ -19,7 +19,6 @@ import json
 import time
 import os.path as osp
 from typing import List, Dict, Any
-from joblib import Parallel, delayed  # type: ignore
 from tqdm import tqdm
 
 import concurrent.futures
@@ -103,10 +102,14 @@ class ReferenceF1V1Evaluator:
         ]
 
         # Parallel extraction of titles from citation strings
-        cleaned_titles = Parallel(n_jobs=10, backend="threading")(
-            delayed(extract_paper_title_from_citation)(ref)
-            for ref in tqdm(cleaned_refs, desc="Extracting Titles from Text")
-        )
+        # (10 threads; executor.map returns results in input order.)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+            cleaned_titles = list(
+                executor.map(
+                    extract_paper_title_from_citation,
+                    tqdm(cleaned_refs, desc="Extracting Titles from Text"),
+                )
+            )
 
         return cleaned_refs, cleaned_titles
 
