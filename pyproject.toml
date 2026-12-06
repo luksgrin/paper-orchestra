@@ -14,7 +14,12 @@ dependencies = [
     "matplotlib",       # utils/paper_banana_utils.py (also the runtime for model-written plot code)
     "numpy",            # utils/pdf_utils.py, autoraters/agent_review.py
     "pydantic",         # methods/agents/literature_review_agent.py
-    "pymupdf",          # utils/pdf_utils.py (PDF text, page rendering, PNG writing)
+    # utils/pdf_utils.py, utils/llm/backends/agent_cli.py, autoraters/sxs_paper_quality.py
+    # (PDF text, page rendering, PNG/JPEG writing). Pinned below 2: pymupdf 2.x
+    # hard-requires pymupdf4llm, pymupdf-layout and onnxruntime (~93 MB) that
+    # nothing here uses. Before lifting the pin, check that 2.x no longer pulls
+    # them in, and compare text extraction and rendering on a real paper PDF.
+    "pymupdf<2",
     "pypdf",            # utils/pdf_utils.py (fallback PDF text extraction)
     "python-dotenv",    # .env loading in utils/ and the CLI
     "requests",         # utils/scholar_utils.py
