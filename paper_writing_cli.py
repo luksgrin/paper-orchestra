@@ -29,6 +29,14 @@ from methods.run_state import (
     load_state,
     reset_run,
 )
+from utils.config import (
+    CONFIG_FILENAME,
+    ConfigError,
+    OrchestraConfig,
+    activate,
+    apply_overrides,
+    load_config,
+)
 from utils.llm.cache import CACHE_DIR_ENV_VAR as _CACHE_DIR_ENV_VAR
 
 # Optional extras of the `paper-orchestra` package, keyed by the top-level
@@ -85,15 +93,28 @@ def _extra_for_model(model_name: str, backend=None):
     return "openai" if _is_openai_model(model_name) else "gemini"
 
 
-def _backend_extras(models, backend=None):
-    return {e for e in (_extra_for_model(m, backend) for m in models) if e}
+def _resolved_backend(spec) -> str:
+    from utils.llm import resolve_backend_name
+
+    return resolve_backend_name(str(spec), getattr(spec, "backend", None))
 
 
-def _check_backend_extras(models, backend=None):
+def _backend_extras(specs):
+    return {
+        e
+        for e in (
+            _extra_for_model(str(s), _resolved_backend(s)) for s in specs.values()
+        )
+        if e
+    }
+
+
+def _check_backend_extras(specs):
     """Exits with an install hint if a selected model's SDK is missing."""
-    needed = _backend_extras(models, backend)
-    for model in models:
-        extra = _extra_for_model(model, backend)
+    needed = _backend_extras(specs)
+    for role, spec in specs.items():
+        model = str(spec)
+        extra = _extra_for_model(model, _resolved_backend(spec))
         if extra is None:
             continue
         module = _MODULE_FOR_EXTRA[extra]
@@ -105,6 +126,90 @@ def _check_backend_extras(models, backend=None):
                 file=sys.stderr,
             )
             sys.exit(2)
+
+
+def _resolve_llm_config(args, previous):
+    """paper-orchestra.toml (or --config) with the command-line flags applied.
+
+    A resumed run with no config file and no model/backend flags keeps the
+    configuration it was started with, like it keeps its research cutoff.
+    """
+    try:
+        config = load_config(args.config)
+        if (
+            config.source == "defaults"
+            and previous
+            and previous.get("llm_config")
+            and not any(
+                [
+                    args.backend,
+                    args.writer_model_name,
+                    args.reflection_model_name,
+                    args.plotting_model_name,
+                    args.fast_model_name,
+                    args.image_model_name,
+                ]
+            )
+        ):
+            config = OrchestraConfig.from_dict(previous["llm_config"])
+            print(
+                f"Using the model configuration recorded for this run ({config.source})."
+            )
+        return apply_overrides(
+            config,
+            backend=args.backend,
+            models={
+                "writer": args.writer_model_name,
+                "reflection": args.reflection_model_name,
+                "plotting": args.plotting_model_name,
+                "fast": args.fast_model_name,
+            },
+            image_model=args.image_model_name,
+        )
+    except ConfigError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+def _role_specs(config, use_plotting: bool) -> dict:
+    """Role -> ModelSpec for the roles this run uses."""
+    roles = ["writer", "reflection", "fast"] + (["plotting"] if use_plotting else [])
+    specs = {role: config.role(role) for role in roles}
+    image = config.image_spec()
+    if use_plotting and image is not None:
+        specs["image"] = image
+    return specs
+
+
+def _check_role_backends(specs) -> None:
+    """Exits with a clear message for an unknown backend or a missing model."""
+    from utils.llm import available_backends, get_backend
+
+    for role, spec in specs.items():
+        backend = _resolved_backend(spec)
+        if backend not in available_backends():
+            print(
+                f"Error: the {role} role uses backend '{backend}', which is not "
+                f"available. Available: {', '.join(available_backends())}.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if not str(spec) and getattr(get_backend(backend), "requires_model", True):
+            print(
+                f"Error: no model is set for the {role} role, and the '{backend}' "
+                "backend has no default model. Set it in paper-orchestra.toml or "
+                "with the matching --*_model_name flag.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
+
+def _print_roles(specs) -> None:
+    print("Models by role:")
+    for role, spec in specs.items():
+        print(
+            f"  {role:<10} {str(spec) or '(backend default)'}  [{_resolved_backend(spec)}]"
+        )
 
 
 def _import_write_single_paper(use_plotting: bool, models=()):
@@ -124,7 +229,7 @@ def _import_write_single_paper(use_plotting: bool, models=()):
                 extra,
                 e.name,
                 "",
-                extras=_backend_extras(models),
+                extras=_backend_extras(dict(models)),
             ),
             file=sys.stderr,
         )
@@ -164,7 +269,53 @@ def _resolve_template_dir(template_dir: str) -> str:
     sys.exit(1)
 
 
+def init_main(argv) -> int:
+    """`paper-orchestra init`: write a commented starter paper-orchestra.toml."""
+    from utils.config_templates import TEMPLATE_BACKENDS, render_template
+
+    parser = argparse.ArgumentParser(
+        prog="paper-orchestra init",
+        description="Write a starter paper-orchestra.toml with suggested models "
+        "per role for a backend. The suggestions are a starting point: choose "
+        "the models that fit your plan and budget.",
+    )
+    parser.add_argument(
+        "--backend",
+        default="gemini",
+        choices=TEMPLATE_BACKENDS,
+        help="Backend to write suggestions for (default: gemini).",
+    )
+    parser.add_argument(
+        "--output",
+        default=CONFIG_FILENAME,
+        metavar="PATH",
+        help=f"Where to write the file (default: ./{CONFIG_FILENAME}).",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Overwrite an existing file."
+    )
+    args = parser.parse_args(argv)
+    if os.path.exists(args.output) and not args.force:
+        print(
+            f"Error: {args.output} already exists; use --force to overwrite it.",
+            file=sys.stderr,
+        )
+        return 1
+    with open(args.output, "w", encoding="utf-8") as f:
+        f.write(render_template(args.backend))
+    print(
+        f"Wrote {args.output} with suggested models for the '{args.backend}' "
+        "backend. Review and adapt it: which models you use is your choice."
+    )
+    return 0
+
+
 def main():
+    # `paper-orchestra init ...` is the only subcommand; everything else is
+    # the pipeline, exactly as before.
+    if len(sys.argv) > 1 and sys.argv[1] == "init":
+        sys.exit(init_main(sys.argv[2:]))
+
     parser = argparse.ArgumentParser(
         description="CLI for generating a single paper from the Paper Orchestra pipeline."
     )
@@ -195,14 +346,30 @@ def main():
         help="Filename of the experimental log within raw_materials. Default: experimental_log.md",
     )
     parser.add_argument(
+        "--config",
+        default=None,
+        metavar="PATH",
+        help=f"Configuration file mapping roles to models. Default: ./{CONFIG_FILENAME} "
+        "if it exists, else built-in defaults. Create one with "
+        "`paper-orchestra init`.",
+    )
+    parser.add_argument(
         "--writer_model_name",
-        default="gemini-3.1-pro-preview",
-        help="LLM for writer and literature agents.",
+        default=None,
+        help="Model for the writer role (outline, literature writing, section "
+        "writing). Overrides the config file.",
     )
     parser.add_argument(
         "--reflection_model_name",
-        default="gemini-3.1-pro-preview",
-        help="LLM for reflection agents.",
+        default=None,
+        help="Model for the reflection role (refinement loop and its "
+        "reviewers). Overrides the config file.",
+    )
+    parser.add_argument(
+        "--fast_model_name",
+        default=None,
+        help="Model for the fast role (literature discovery with web search, "
+        "citation-title extraction). Overrides the config file.",
     )
     parser.add_argument(
         "--research_cutoff",
@@ -217,13 +384,14 @@ def main():
     )
     parser.add_argument(
         "--plotting_model_name",
-        default="gemini-3.1-pro-preview",
-        help="LLM for the plotting agent.",
+        default=None,
+        help="Model for the plotting role. Overrides the config file.",
     )
     parser.add_argument(
         "--image_model_name",
-        default="gemini-3-pro-image-preview",
-        help="Vision model if required by plotting agent.",
+        default=None,
+        help="Image-generation model for diagrams; turns image generation on. "
+        "Overrides the [image] model of the config file.",
     )
     parser.add_argument(
         "--plotting_max_critic_rounds",
@@ -235,8 +403,9 @@ def main():
     parser.add_argument(
         "--backend",
         default=None,
-        help="LLM backend for every model call (e.g. gemini, openai). "
-        "Default: the PAPER_ORCHESTRA_BACKEND environment variable, else "
+        help="Backend for every role (e.g. gemini, openai), overriding the "
+        "config file (the [image] section keeps its own). Default: the config "
+        "file, else the PAPER_ORCHESTRA_BACKEND environment variable, else "
         "chosen per model name (gpt/o1/o3 -> openai, otherwise gemini).",
     )
     restart_group = parser.add_mutually_exclusive_group()
@@ -284,27 +453,6 @@ def main():
 
     args.latex_template_dir = _resolve_template_dir(args.latex_template_dir)
 
-    models = [args.writer_model_name, args.reflection_model_name]
-    if args.use_plotting:
-        models += [args.plotting_model_name, args.image_model_name]
-    # Set through the environment (not a module global) so that worker
-    # processes of the batch runner resolve the same backend.
-    if args.backend:
-        os.environ["PAPER_ORCHESTRA_BACKEND"] = args.backend
-    backend = os.environ.get("PAPER_ORCHESTRA_BACKEND", "").strip() or None
-    if backend:
-        from utils.llm import available_backends
-
-        if backend not in available_backends():
-            print(
-                f"Error: unknown backend '{backend}'. Available: "
-                f"{', '.join(available_backends())}.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-    _check_backend_extras(models, backend)
-    write_single_paper = _import_write_single_paper(args.use_plotting, models)
-
     if args.output_dir:
         base_dir = args.output_dir
     else:
@@ -326,6 +474,16 @@ def main():
     previous = load_state(base_dir)
     if previous is not None:
         print(f"Resuming the run in {base_dir} (use --restart to start over).")
+
+    llm_config = _resolve_llm_config(args, previous)
+    # Published through the environment, so worker processes and every
+    # default model lookup see the same configuration.
+    activate(llm_config)
+    specs = _role_specs(llm_config, args.use_plotting)
+    _check_role_backends(specs)
+    _check_backend_extras(specs)
+    write_single_paper = _import_write_single_paper(args.use_plotting, specs)
+    _print_roles(specs)
 
     if args.research_cutoff is None:
         # A resumed run keeps the cutoff it started with, so that resuming in
@@ -381,10 +539,7 @@ def main():
             latex_template_dir=args.latex_template_dir,
             idea_filename=args.idea_filename,
             experimental_log_filename=args.experimental_log_filename,
-            writer_model_name=args.writer_model_name,
-            reflection_model_name=args.reflection_model_name,
-            plotting_model_name=args.plotting_model_name,
-            image_model_name=args.image_model_name,
+            # Models come from the activated configuration.
             research_cutoff=args.research_cutoff,
             plotting_max_critic_rounds=args.plotting_max_critic_rounds,
         )
@@ -398,8 +553,6 @@ def main():
             latex_template_dir=args.latex_template_dir,
             idea_filename=args.idea_filename,
             experimental_log_filename=args.experimental_log_filename,
-            writer_model_name=args.writer_model_name,
-            reflection_model_name=args.reflection_model_name,
             research_cutoff=args.research_cutoff,
         )
 

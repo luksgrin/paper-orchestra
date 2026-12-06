@@ -40,6 +40,7 @@ def _isolate(monkeypatch):
     for var in (
         llm.BACKEND_ENV_VAR,
         llm.CACHE_DIR_ENV_VAR,
+        "PAPER_ORCHESTRA_CONFIG_JSON",
         "SOURCE_DATE_EPOCH",
         "_PAPER_ORCHESTRA_SET_SOURCE_DATE_EPOCH",
         "FORCE_SOURCE_DATE",
@@ -56,6 +57,12 @@ def _isolate(monkeypatch):
     monkeypatch.setattr(openai_backend, "_openai_client", None)
     llm.reset_usage_limit()
     llm.cache.start_session()
+    llm.set_max_concurrency(None)
+    # The built-in defaults, activated so that a paper-orchestra.toml in the
+    # current directory cannot leak into the tests.
+    from utils.config import OrchestraConfig, activate
+
+    activate(OrchestraConfig())
     yield sleeps
     llm.reset_usage_limit()
 

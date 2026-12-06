@@ -218,6 +218,10 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(pb, "PB_DIR", str(tmp_path / "no_paperbanana"))
     monkeypatch.setenv(llm.CACHE_DIR_ENV_VAR, str(tmp_path / "out" / ".llm_cache"))
     monkeypatch.setenv(llm.BACKEND_ENV_VAR, "fake")
+    # Diagrams are drawn by the fake backend's image generation.
+    from utils.config import OrchestraConfig, Setting, activate
+
+    activate(OrchestraConfig(image=Setting("img-model", "fake"), image_explicit=True))
     yield {"s2_calls": s2_calls}
     llm.unregister_backend("fake")
 
