@@ -112,7 +112,7 @@ python paper_writing_cli.py \
 *   `--use_plotting`: Enable the plotting agent workflow to generate figures from code (Default: `False`).
 *   `--writer_model_name`: LLM for writer and literature agents.
 *   `--reflection_model_name`: LLM for reflection agents.
-*   `--backend`: LLM backend for every model call (`gemini` or `openai`). By default it is chosen per model name: names containing `gpt`, `o1` or `o3` go to OpenAI, everything else to Gemini. Can also be set with the `PAPER_ORCHESTRA_BACKEND` environment variable.
+*   `--backend`: LLM backend for every model call (`gemini`, `openai`, or an agent CLI: `claude-code`, `opencode`, `codex`). By default it is chosen per model name: names containing `gpt`, `o1` or `o3` go to OpenAI, everything else to Gemini. Can also be set with the `PAPER_ORCHESTRA_BACKEND` environment variable.
 *   `--restart`: Start over in an existing `--output_dir`, discarding its recorded progress and cached model calls.
 *   `--restart-from <stage>`: Rerun from one stage on with fresh model calls, keeping the earlier stages. Stages, in order: `outline`, `literature`, `plotting`, `section_writing`, `refinement`, `compile`.
 
@@ -149,10 +149,43 @@ reference_dir = "../PaperBanana"   # optional few-shot reference data for figure
 - Image generation is opt-in. Without an `[image]` section, plots are still drawn from code, but figures planned as diagrams are skipped with a warning and the paper is written without them. With no config file at all and a Gemini (or unspecified) backend, image generation stays on with the Gemini image model, as before.
 - The resolved models are printed at start and recorded in `run_state.json`. Changing a role's model or backend reruns the stages that use it when you resume; a resumed run without a config file keeps the configuration it started with.
 
+### Running with a coding-agent CLI (no API key)
+The pipeline can send every model call through a coding-agent CLI you are already logged in to, instead of an API key: the `claude-code`, `opencode` and `codex` backends. Each call starts a fresh, read-only, non-interactive session in a new temporary directory: the agent can read the files attached to that call and, for literature discovery only, search the web; it cannot edit files or run commands.
+
+```bash
+uv run paper-orchestra init --backend claude-code   # or opencode, codex
+uv run paper-orchestra --raw_materials_dir <dir> --latex_template_dir cvpr2025 --output_dir out/
+```
+
+**Requirements.** The CLI on your `PATH` (or `PAPER_ORCHESTRA_CLAUDE_BIN`, `PAPER_ORCHESTRA_OPENCODE_BIN`, `PAPER_ORCHESTRA_CODEX_BIN`), installed and logged in: `claude` (Claude Code; tested with 2.1.337), `opencode` (tested with v2.2.5) or `codex`. Models come from `paper-orchestra.toml` like for any backend: the `claude-code` starter file suggests `opus` for the writer and reflection roles, `sonnet` for plotting and `haiku` for the `fast` role (aliases or full Claude model names both work); the `opencode` and `codex` files use `"default"`, the model the CLI is configured with (for opencode, any other model is written `provider/model`). A model name that belongs to another provider (e.g. `gemini-...` with `claude-code`) stops the run before any call.
+
+| Backend | PDF input | Images | Web search (`fast` role) | Image generation | Status |
+|---|---|---|---|---|---|
+| `claude-code` | native | yes | yes (its WebSearch tool) | no | tested |
+| `opencode` | pages rendered to PNG, plus the extracted text | yes, if the model has vision | yes (opencode's websearch tool) | no | tested |
+| `codex` | pages rendered to PNG, plus the extracted text | yes (`--image`) | yes (`web_search = "live"`) | no | **unverified**: built from the documentation and never run |
+
+**Limits.**
+- Temperature is ignored. Each call starts a new agent session, which takes about 1 to 2.5 seconds before the model even starts.
+- Each agent backend runs at most 2 calls at a time; `max_concurrency` in `paper-orchestra.toml` replaces that cap for the whole process. A call may take up to `PAPER_ORCHESTRA_AGENT_TIMEOUT` seconds (default 1800); a timeout is retried once.
+- A full paper takes dozens of calls, all counted against your plan's usage.
+- An answer that does not parse is asked for once more, with the parser's error.
+- If the CLI reports a usage limit, the run stops and can be resumed when the limit resets (exit status 3). If the CLI is missing or not logged in, or rejects the model, the run stops with what to fix and the resume command (exit status 4). What a usage-limit error looks like was never observed for any CLI, so detecting it relies on assumptions documented in the backend code.
+- With opencode, a model without PDF input still works, because PDFs are also given as page images and text.
+
+**Subscription use.** This is a summary of what the vendors publish, not legal advice:
+- The `claude-code` backend runs the unmodified `claude` binary with your own login. It is meant for your own runs, which you start and watch.
+- Anthropic's documentation for headless use says that `--bare`, which accepts only an API key, will become the default for `claude -p` in a future release. When that happens, this keyless path may need an opt-out flag, or may stop working.
+- Anthropic prohibits using a Claude subscription through opencode or other third-party tools. This project does not do that: its opencode backend uses whatever provider opencode itself is configured with.
+- OpenAI's documentation recommends API keys for automated `codex exec` runs.
+- The API-key backends (`gemini`, `openai`) are the stable alternative.
+
+**Live check.** `PAPER_ORCHESTRA_LIVE_TESTS=1 uv run pytest tests/test_agent_cli_live.py` makes three small calls each through `claude` and `opencode`.
+
 ### Resuming a run
 A run records its progress in `<output_dir>/run_state.json` and caches every model call in `<output_dir>/.llm_cache/`. Re-running the same command with the same `--output_dir` resumes it: finished stages whose inputs are unchanged are skipped, and the interrupted stage replays its completed model calls from the cache instead of calling the model again. A stage is rerun (with every stage after it) when its inputs change: the raw materials, the template, a model name, the backend, or the agent and prompt code it uses. A resumed run keeps its original `--research_cutoff` unless you pass one.
 
-Each stage is retried up to three times on errors. If the model backend reports a usage limit, the run stops instead of retrying, exits with status 3 and prints the command that resumes it; other failures exit with status 1.
+Each stage is retried up to three times on errors. If the model backend reports a usage limit, the run stops instead of retrying, exits with status 3 and prints the command that resumes it. If a backend reports a problem that retrying cannot fix (an agent CLI that is missing or not logged in, or an unknown model), the run stops the same way with status 4 and says what to fix. Other failures exit with status 1.
 
 ### Interactive Demo
 

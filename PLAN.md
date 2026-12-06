@@ -152,6 +152,10 @@ The prompts in `methods/prompts/` and `autoraters/prompts/` were written for Gem
 
 ## Phases
 
+Status:
+- **Done:** 0 (spike), 1 (packaging), 2 (provider interface), 3 (resumable runs), 4–5 (`claude-code` backend, with web search and file input), 7 (`opencode` and `codex` backends; `codex` is built from its documentation and has never been run).
+- **Remaining:** 6 (plotting sandbox and code-rendered diagrams), 8 (prompt revision), 9 (docs).
+
 | # | Deliverable | Verified by |
 |---|---|---|
 | 0 | Spike: confirm exact headless flags, output formats, tool restriction and file-reading behavior for `claude`, `codex`, `opencode` | One script per CLI that returns parsed JSON from a prompt with an attached PDF |
@@ -176,6 +180,6 @@ Phases 1–3 do not depend on any agent CLI. Each phase lands as its own pull re
 - **Quality drift.** Output quality on non-Gemini models is unknown until phase 4. Phase 8 addresses it, but the autoraters are themselves LLM judges, so cross-model scores need a fixed judge model to be comparable.
 - **Throughput.** A paper is dozens of calls. At concurrency 2 on a subscription, a run may take much longer than the API path and can hit usage limits mid-run. Resumability (phase 3) makes this survivable, not fast.
 - **Parse reliability.** Agent CLIs add prose around answers. The repair retry may not be enough for the large LaTeX-in-JSON responses in the refinement loop until the prompts are revised.
-- **Subscription usage terms.** Subscription plans are sold for interactive use by one person, and vendors restrict some automated or third-party use of subscription logins. Running your own pipeline through the vendor's own CLI is the low-risk case; routing one vendor's subscription through another tool (for example a Claude subscription inside opencode), or shipping this as a recommended setup for others, is where the restrictions tend to apply. Check each vendor's current terms before the README recommends a setup. This does not block the work.
+- **Subscription use** (what the vendors publish; not legal advice). The `claude-code` backend runs the unmodified `claude` binary with the user's own login and is meant for personal runs that the user starts and watches. Anthropic's headless documentation says `--bare`, which accepts only an API key, will become the default for `claude -p` in a future release; the keyless path may then need an opt-out flag, or may stop working. Anthropic prohibits using a Claude subscription through opencode or other third-party tools, and this project does not do that. OpenAI's documentation recommends API keys for automated `codex exec`. The API-key backends (`gemini`, `openai`) are the stable alternative.
 - **Cache staleness.** The call cache keys on the full request, so a prompt edit invalidates only the affected calls; the stage manifest must hash prompts too, or an edited prompt would be skipped.
 - **Sandbox strength.** A subprocess with a scratch directory and stripped environment stops accidents and casual damage, not a determined escape. Stronger isolation (for example `sandbox-exec` or a container) is an option if needed.
