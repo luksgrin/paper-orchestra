@@ -280,6 +280,34 @@ def test_claude_unknown_model_is_fatal(bindir):
     assert len(runner.runs) == 1
 
 
+def test_claude_safeguards_refusal_is_not_retried_and_does_not_stop_the_run(
+    bindir, sleeps
+):
+    # The result text is the exact message seen live from claude-code (the
+    # surrounding event shape is assumed, as for the other fixtures).
+    refused = ProcessResult(1, fixture_text("claude_safeguards_refusal.jsonl"), "")
+    backend, runner = make(ClaudeCodeBackend, bindir, [refused, claude_result("fine")])
+    llm.register_backend("claude-test", backend)
+    try:
+        with pytest.raises(llm.RequestRefusedError) as info:
+            llm.generate(ident(), "opus", backend="claude-test")
+        assert len(runner.runs) == 1  # not retried
+        assert sleeps == []
+        message = str(info.value)
+        assert "prompt that produced it has to be reworded" in message
+        assert "[reasoning_extraction]" in message
+        # Not a run stop: the next (different) call goes through.
+        assert llm.stop_error() is None
+        out = llm.generate(
+            LLMRequest(parts=[Part.text_part("other")], parser=llm.identity_parse),
+            "opus",
+            backend="claude-test",
+        )
+        assert out["raw_response"] == "fine"
+    finally:
+        llm.unregister_backend("claude-test")
+
+
 # The usage-limit shapes below are ASSUMED (never observed live); each is one
 # of the signals the classifier accepts.
 USAGE_LIMIT_OUTPUTS = [

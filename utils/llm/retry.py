@@ -23,7 +23,12 @@ base of 5), and the last error re-raised.
 import time
 from typing import Any, Callable, Optional
 
-from utils.llm.types import LLMRequest, RunStopError, UsageLimitError
+from utils.llm.types import (
+    LLMRequest,
+    RequestRefusedError,
+    RunStopError,
+    UsageLimitError,
+)
 
 
 def backoff_delay(attempt: int, base_interval_sec: float) -> float:
@@ -62,6 +67,11 @@ def call_with_retries(
                 raise e
             if isinstance(e, RunStopError):
                 print("Stopping: this cannot be fixed by retrying.")
+                raise e
+            if isinstance(e, RequestRefusedError):
+                print(
+                    "The request was refused; the same request would be again. Not retrying."
+                )
                 raise e
 
             if is_fatal is not None and is_fatal(e):

@@ -14,19 +14,66 @@
 
 import os
 import json
+import re
 import numpy as np
 
 from utils import llm
 from utils.llm import LLMRequest, Part
+from utils.llm.parsers import parse_openai_json_results
+
+
+class ReviewUnavailableError(RuntimeError):
+    """No review could be obtained for a paper: every reviewer call failed."""
+
+
+class ReviewRefusedError(ReviewUnavailableError, llm.RequestRefusedError):
+    """Every reviewer call was refused by the model provider; retrying the
+    same prompt cannot help."""
+
+
+# The written part of a review comes first, under "ASSESSMENT:". Answers in
+# the original AgentReview format label it "THOUGHT:" instead; both are
+# accepted so that cached or older answers still parse.
+_SECTION_RE = re.compile(
+    r"^\s*(?:ASSESSMENT|THOUGHT)\s*:\s*\n?(.*?)(?=^\s*REVIEW JSON\s*:|^```json|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_REVIEW_JSON_MARKER = re.compile(r"^\s*REVIEW JSON\s*:", re.IGNORECASE | re.MULTILINE)
+
+
+def extract_review_assessment(response: str):
+    """The written assessment (or legacy THOUGHT) section of an answer, or None."""
+    if not response or not isinstance(response, str):
+        return None
+    match = _SECTION_RE.search(response)
+    return match.group(1).strip() if match else None
+
+
+def parse_agentreview_response(response: str):
+    """The review JSON of an AgentReview answer (ASSESSMENT or THOUGHT
+    section, then REVIEW JSON), as a dict; None if there is none.
+
+    The JSON is looked for after the "REVIEW JSON:" marker when there is
+    one, so braces in the written assessment cannot be mistaken for it.
+    """
+    if not response or not isinstance(response, str):
+        return None
+    marker = _REVIEW_JSON_MARKER.search(response)
+    review_part = response[marker.end() :] if marker else response
+    parsed = parse_openai_json_results(review_part)
+    if parsed is None and marker:
+        parsed = parse_openai_json_results(response)
+    return parsed
 
 
 def _call_text(prompt, model_name, temperature, system_instruction):
-    """One text call with a system instruction (default JSON parser)."""
+    """One review call with a system instruction."""
     return llm.generate(
         LLMRequest(
             parts=[Part.text_part(prompt)],
             system=system_instruction,
             temperature=temperature,
+            parser=parse_agentreview_response,
         ),
         model=model_name,
     )
@@ -85,21 +132,23 @@ def get_agentreview_system_prompt(
 
 
 # We adapt the instruction form to request JSON but strictly follow AgentReview's content structure.
+# The written part is asked for as a deliverable (an assessment addressed to
+# the authors), not as the model's reasoning: requests for a model's
+# internal reasoning are refused by some providers.
 AGENTREVIEW_INSTRUCTIONS = """
 Respond in the following format:
 
-THOUGHT:
-<THOUGHT>
+ASSESSMENT:
+<ASSESSMENT>
 
 REVIEW JSON:
 ```json
 <JSON>
 ```
 
-In <THOUGHT>, first briefly discuss your intuitions and reasoning for the evaluation.
-Detail your high-level arguments, necessary choices and desired outcomes of the review.
-Do not make generic comments here, but be specific to your current paper.
-Treat this as the note-taking phase of your review.
+In <ASSESSMENT>, write a short assessment of the paper for its authors: the main strengths and weaknesses that your scores rest on.
+Be specific to this paper; do not make generic comments.
+Keep it to a few paragraphs.
 
 In <JSON>, provide the review in JSON format with the following fields in the order:
 - "Summary": A summary of the paper content and its contributions.
@@ -146,13 +195,34 @@ Here is the paper you are asked to review:
 
     if num_review_ensemble > 1:
         parsed_reviews = []
+        errors = []
         for i in range(num_review_ensemble):
             print(f"Generating ensemble review {i + 1}/{num_review_ensemble}...")
-            response = _call_text(
-                base_prompt, model_name, temperature, reviewer_system_prompt
-            )
+            try:
+                response = _call_text(
+                    base_prompt, model_name, temperature, reviewer_system_prompt
+                )
+            except llm.RunStopError:
+                raise  # usage limit or setup problem: the run stops
+            except Exception as e:
+                errors.append(e)
+                print(f"Warning: ensemble review {i + 1} failed: {e}")
+                continue
             parsed_reviews.append(response["parsed_response"])
-        review = get_meta_review(model_name, temperature, parsed_reviews)
+        if not parsed_reviews:
+            _raise_no_review(errors, num_review_ensemble)
+        if errors:
+            print(
+                f"Warning: only {len(parsed_reviews)} of {num_review_ensemble} "
+                "ensemble reviews succeeded; continuing with those."
+            )
+        try:
+            review = get_meta_review(model_name, temperature, parsed_reviews)
+        except llm.RunStopError:
+            raise
+        except Exception as e:
+            print(f"Warning: the meta-review failed ({e}); using the first review.")
+            review = None
         if review is None:
             review = parsed_reviews[0]
         for score, limits in [
@@ -178,11 +248,31 @@ Here is the paper you are asked to review:
             if scores:
                 review[score] = int(round(np.mean(scores)))
     else:
-        response = _call_text(
-            base_prompt, model_name, temperature, reviewer_system_prompt
-        )
+        try:
+            response = _call_text(
+                base_prompt, model_name, temperature, reviewer_system_prompt
+            )
+        except llm.RunStopError:
+            raise
+        except Exception as e:
+            _raise_no_review([e], 1)
         review = response["parsed_response"]
     return review
+
+
+def _raise_no_review(errors, attempted):
+    refused = all(isinstance(e, llm.RequestRefusedError) for e in errors)
+    cls = ReviewRefusedError if refused else ReviewUnavailableError
+    cause = (
+        "the model provider refused the review request; the reviewer prompt "
+        "in autoraters/agent_review.py has to change"
+        if refused
+        else "every reviewer call failed"
+    )
+    raise cls(
+        f"No review obtained: {cause} ({attempted} attempted). "
+        f"Last error: {type(errors[-1]).__name__}: {errors[-1]}"
+    ) from errors[-1]
 
 
 meta_reviewer_system_prompt = """You are a very knowledgeable and experienced area chair at a top-tier machine learning conference.

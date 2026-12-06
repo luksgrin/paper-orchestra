@@ -64,7 +64,13 @@ from utils.llm.backends.agent_cli import (
     ProcessResult,
     matches,
 )
-from utils.llm.types import CAP_IMAGE_IN, CAP_PDF, CAP_WEB_SEARCH, UsageLimitError
+from utils.llm.types import (
+    CAP_IMAGE_IN,
+    CAP_PDF,
+    CAP_WEB_SEARCH,
+    RequestRefusedError,
+    UsageLimitError,
+)
 
 # Inherited from a parent Claude Code session (e.g. when the pipeline itself
 # is started from Claude Code). Nested calls work with them, but the child
@@ -93,6 +99,15 @@ _AUTH_API_ERRORS = {
     "oauth_token_expired",
     "permission_error",
 }
+# A provider-side refusal of this particular request. Observed live:
+# "API Error: Opus 5.5's safeguards flagged this message (...legal/aup).
+# It looked like a request for Claude's internal reasoning. ... Details:
+# `[reasoning_extraction]`".
+REFUSAL_PATTERN = (
+    r"safeguards flagged|safeguards-flagged|\[reasoning_extraction\]|"
+    r"usage polic(y|ies)|acceptable use polic|anthropic\.com/legal/aup"
+)
+
 _MODEL_ERROR_PATTERN = (
     r"issue with the selected model|model[^.\n]{0,80}(not found|does not exist|"
     r"not available|not supported|invalid)|invalid model|unknown model|not_found_error"
@@ -126,7 +141,13 @@ def _events(stdout: str) -> List[dict]:
 def classify_claude_failure(
     result_event: Optional[dict], rate_limit_events: List[dict], stderr: str
 ) -> Exception:
-    """Maps a failed call to UsageLimitError, AgentCLIFatalError or AgentCLIError.
+    """Maps a failed call to RequestRefusedError, UsageLimitError,
+    AgentCLIFatalError or AgentCLIError.
+
+    Observed live: a request flagged by the provider's safeguards gives a
+    result text starting "API Error: <model>'s safeguards flagged this
+    message"; it is a RequestRefusedError (not retried, does not stop the
+    run: the prompt has to change).
 
     Observed live: not logged in gives ``is_error: true``,
     ``api_error: "no_credential"``, ``result: "Not logged in · Please run
@@ -145,6 +166,13 @@ def classify_claude_failure(
     message = " | ".join(
         str(x) for x in (event.get("result"), api_error, stderr.strip()[-1000:]) if x
     )
+    if matches(REFUSAL_PATTERN, message):
+        return RequestRefusedError(
+            "claude-code: the model provider refused this request (its "
+            "safeguards flagged the prompt). Retrying the same request cannot "
+            "help; the prompt that produced it has to be reworded. Provider "
+            f"message: {message[:1500]}"
+        )
     rejected = any(
         str((ev.get("rate_limit_info") or {}).get("status", "")).lower() == "rejected"
         for ev in rate_limit_events
