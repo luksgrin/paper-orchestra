@@ -3,6 +3,8 @@
 <div align="center"><sup>1</sup>Google Cloud AI Research</div>
 <br><br>
 
+> **About this fork:** this repository is an independently maintained fork of [google-research/paper-orchestra](https://github.com/google-research/paper-orchestra), with modifications (coding-agent backends, resumable runs, uv packaging). It is not affiliated with or endorsed by Google. Like the original, it is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)).
+
 PaperOrchestra is a multi-agent framework for automated AI research paper writing. It flexibly transforms unconstrained pre-writing materials (ideas and experimental logs) into submission-ready LaTeX manuscripts, including comprehensive literature synthesis and generated visuals, such as plots and conceptual diagrams.
 
 Acting like an orchestrated team of specialized agents, it handles outline generation, literature review, section writing, content refinement, and plotting to close the gap between raw research materials and submission ready papers.
@@ -34,18 +36,11 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     | `gemini` | `google-genai` | Gemini models (the defaults) |
     | `openai` | `openai` | OpenAI models |
     | `frontend` | `streamlit` | The interactive demo in `frontend/` |
-    | `eval` | `joblib` | The autoraters in `autoraters/` |
-    | `all` | all of the above | Everything (same set as `requirements.txt`) |
+    | `all` | all of the above | Everything |
 
-    Pass one `--extra` per extra (`uv sync --extra gemini --extra frontend`), or `uv sync --all-extras`.
+    Pass one `--extra` per extra (`uv sync --extra gemini --extra frontend`), or `uv sync --all-extras`. Dependencies are declared only in `pyproject.toml` and pinned in `uv.lock`.
 
-    **Alternative (conda + pip)**: create an environment with Python 3.11 and install the full pinned dependency set from `requirements.txt` (generated from `uv.lock`, equivalent to the `all` extra).
-    ```bash
-    conda create -n paper_orchestra python=3.11
-    conda activate paper_orchestra
-    pip install -r requirements.txt
-    ```
-    `pip install -e ".[gemini]"` also works and installs the `paper-orchestra` command into the active environment.
+    Without uv, `pip install -e ".[gemini]"` (Python 3.11+, in a virtual environment) also works and installs the `paper-orchestra` command; it resolves versions itself instead of using `uv.lock`.
 
 2.  **Environment Variables**: Create a `.env` file in the root of the project (or in the directory you run `paper-orchestra` from) and add your API keys:
     ```env
@@ -98,10 +93,10 @@ The LaTeX templates in `templates/` ship with the package: if the `--latex_templ
 ```bash
 ./paper_writing_cli.sh
 ```
-The script runs the CLI in the background with `uv run` (or `conda run -n paper_orchestra` if uv is not installed) and logs to `paper_writing_<PAPER_ID>.log`; set `PAPER_ID` in the script first.
+The script runs the CLI in the background with `uv run` and logs to `paper_writing_<PAPER_ID>.log`; set `PAPER_ID` in the script first.
 
 ### Using the Python CLI directly
-In an activated environment (conda/pip, or `source .venv/bin/activate`):
+In an activated environment (`source .venv/bin/activate`, or the environment you installed into with pip):
 ```bash
 python paper_writing_cli.py \
   --raw_materials_dir /path_to_your_raw_materials/ \

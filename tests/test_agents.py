@@ -1,3 +1,17 @@
+# Copyright 2026 luksgrin
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Each migrated agent run end to end against the fake backend.
 
 The tests assert the requests the agents send (parts, model, system,
@@ -528,8 +542,25 @@ def test_sxs_lit_review_quality(fake):
     assert _text(req.parts[0]).startswith("Paper 1:\none")
 
 
+def test_citation_title_extraction_keeps_order(tmp_path, monkeypatch):
+    import random
+    import time
+
+    from autoraters import citation_f1
+
+    def slow_title(ref):  # finishes out of order across the 10 threads
+        time.sleep(random.Random(ref).random() / 100)
+        return ref.upper()
+
+    monkeypatch.setattr(citation_f1, "extract_paper_title_from_citation", slow_title)
+    ev = citation_f1.ReferenceF1V1Evaluator(log_folder=str(tmp_path))
+    raw = "".join(f"[{i}] ref {i}\n" for i in range(1, 31))
+    refs, titles = ev._clean_text_to_list(raw)
+    assert refs == [f"ref {i}" for i in range(1, 31)]
+    assert titles == [f"REF {i}" for i in range(1, 31)]
+
+
 def test_citation_priorities(fake, tmp_path):
-    pytest.importorskip("joblib")  # ships with the `eval` extra
     from autoraters.citation_f1 import ReferenceF1V1Evaluator
 
     backend = fake(['{"1": "P0"}'])

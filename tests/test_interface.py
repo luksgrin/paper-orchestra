@@ -1,3 +1,17 @@
+# Copyright 2026 luksgrin
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Backend resolution, capability checks, missing-SDK errors, lazy imports."""
 
 import os
@@ -171,10 +185,7 @@ import methods.agents.content_refinement_agent, methods.agents.literature_review
 import methods.agents.plotting_agent, methods.paper_writer, methods.paper_writer_with_plotting
 import utils.paper_banana_utils, utils.gemini_utils, utils.openai_utils, utils.llm_backend_utils
 import autoraters.agent_review, autoraters.lit_review_quality, autoraters.sxs_paper_quality
-import autoraters.sxs_lit_review_quality
-import importlib.util
-if importlib.util.find_spec("joblib"):  # ships with the `eval` extra
-    import autoraters.citation_f1
+import autoraters.sxs_lit_review_quality, autoraters.citation_f1
 bad = [m for m in sys.modules if m == "openai" or m.startswith(("openai.", "google.genai"))]
 assert not bad, bad
 print("IMPORTS-OK")

@@ -21,10 +21,8 @@ import traceback
 import subprocess
 import os.path as osp
 
-import pymupdf4llm  # type: ignore
 import pymupdf  # type: ignore
 import numpy as np
-import cv2
 from pypdf import PdfReader  # type: ignore
 
 
@@ -252,6 +250,17 @@ def compile_latex(cwd, pdf_file, texfile_name="template", timeout=30):
                     rich.print(f"[red]{log['stderr'].strip()}[/red]")
 
 
+def _save_png(img: np.ndarray, path: str) -> None:
+    """Writes an H x W x N uint8 array (pymupdf sample order: gray or RGB,
+    optionally with alpha) as an 8-bit PNG with the same channels."""
+    h, w, n = img.shape
+    colorspace = pymupdf.csGRAY if n <= 2 else pymupdf.csRGB
+    pix = pymupdf.Pixmap(
+        colorspace, w, h, np.ascontiguousarray(img).tobytes(), n in (2, 4)
+    )
+    pix.save(path)
+
+
 def pdf_to_grid_images(pdf_path, output_dir, scale=2.0):
     """Converts a PDF to 2x2 grid images of its pages.
     Returns a list of paths to the generated grid images.
@@ -287,8 +296,7 @@ def pdf_to_grid_images(pdf_path, output_dir, scale=2.0):
         grid = np.vstack((row1, row2))
 
         grid_path = os.path.join(output_dir, f"grid_{i // 4 + 1}.png")
-        grid_bgr = cv2.cvtColor(grid, cv2.COLOR_RGB2BGR)
-        cv2.imwrite(grid_path, grid_bgr)
+        _save_png(grid, grid_path)
 
         grid_image_paths.append(grid_path)
 

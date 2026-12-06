@@ -37,7 +37,6 @@ _EXTRA_FOR_MODULE = {
     "google": "gemini",
     "openai": "openai",
     "streamlit": "frontend",
-    "joblib": "eval",
 }
 _MODULE_FOR_EXTRA = {"gemini": "google.genai", "openai": "openai"}
 

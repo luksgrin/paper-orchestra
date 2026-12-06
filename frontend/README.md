@@ -9,12 +9,12 @@ This directory contains the Streamlit frontend for Paper Orchestra.
    cd paper-orchestra
    uv sync --extra frontend --extra gemini
    ```
-   With conda/pip instead, `pip install -r requirements.txt` already includes Streamlit; activate the environment with `conda activate paper_orchestra`.
+   Without uv, `pip install -e ".[frontend,gemini]"` installs the same packages.
 2. Run the Streamlit application from the project root:
    ```bash
    uv run streamlit run frontend/app.py
    ```
-   (or `streamlit run frontend/app.py` in an activated conda/pip environment).
+   (or `streamlit run frontend/app.py` in the environment you installed into with pip).
 3. Open the URL provided in the terminal (usually `http://localhost:8501` or similar) in your browser.
 
 ## How to Kill Unfinished Writing Processes
