@@ -19,13 +19,11 @@ import base64
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from google.genai import types
 import pymupdf  # type: ignore
 
 from utils.pdf_utils import load_paper
-from utils.llm_backend_utils import get_llm_parser
-from utils.gemini_utils import call_gemini_with_contents
-from utils.openai_utils import call_openai_models_with_content
+from utils import llm
+from utils.llm import LLMRequest, Part
 from autoraters.prompts.sxs_quality_prompts import sxs_paper_quality_system_prompt
 
 # Global lock for file writing
@@ -55,79 +53,54 @@ def rate_sxs_paper_quality(
 
     prompt_text = "Task: Compare the overall scientific contribution, technical depth, formatting, presentation, and writing quality of these two papers side by side."
 
-    is_openai = (
-        "gpt" in model_name.lower()
-        or "o1" in model_name.lower()
-        or "o3" in model_name.lower()
-    )
+    # Backends with PDF input get both PDFs; the others (OpenAI) get the
+    # extracted text plus page images, as the OpenAI path always did.
+    pdf_input = llm.supports(llm.CAP_PDF, model_name)
 
     while (not succeed) and cur_try < max_retries:
         try:
-            if is_openai:
-                # Setup OpenAI content payload
+            if not pdf_input:
                 paper1_text = load_paper(paper1_path, min_size=100)
                 paper2_text = load_paper(paper2_path, min_size=100)
 
-                content = []
-                content.append(
-                    {"type": "text", "text": "Paper 1 Text:\n" + paper1_text}
-                )
-                content.append({"type": "text", "text": "Paper 1 Visual Pages:"})
-
+                parts = [
+                    Part.text_part("Paper 1 Text:\n" + paper1_text),
+                    Part.text_part("Paper 1 Visual Pages:"),
+                ]
                 for b64_img in get_pdf_page_images_base64(paper1_path, max_pages=15):
-                    content.append(
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
-                        }
+                    parts.append(
+                        Part.image(data=base64.b64decode(b64_img), mime_type="image/jpeg")
                     )
-
-                content.append(
-                    {"type": "text", "text": "Paper 2 Text:\n" + paper2_text}
-                )
-                content.append({"type": "text", "text": "Paper 2 Visual Pages:"})
-
+                parts += [
+                    Part.text_part("Paper 2 Text:\n" + paper2_text),
+                    Part.text_part("Paper 2 Visual Pages:"),
+                ]
                 for b64_img in get_pdf_page_images_base64(paper2_path, max_pages=15):
-                    content.append(
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
-                        }
+                    parts.append(
+                        Part.image(data=base64.b64decode(b64_img), mime_type="image/jpeg")
                     )
+                parts.append(Part.text_part(prompt_text))
 
-                content.append({"type": "text", "text": prompt_text})
-
-                response_dict = call_openai_models_with_content(
-                    content=content,
-                    model_name=model_name,
-                    result_parsing_func=get_llm_parser(model_name, return_json=True),
+                request = LLMRequest(
+                    parts=parts,
+                    system=sxs_paper_quality_system_prompt,
                     check_parsed_response_not_none=True,
-                    system_prompt=sxs_paper_quality_system_prompt,
                 )
             else:
-                # Setup Gemini
-                with open(paper1_path, "rb") as f1, open(paper2_path, "rb") as f2:
-                    pdf1_bytes = f1.read()
-                    pdf2_bytes = f2.read()
-
-                contents = [
-                    types.Part.from_text(text="Paper 1:"),
-                    types.Part.from_bytes(data=pdf1_bytes, mime_type="application/pdf"),
-                    types.Part.from_text(text="\n\nPaper 2:"),
-                    types.Part.from_bytes(data=pdf2_bytes, mime_type="application/pdf"),
-                    types.Part.from_text(text="\n\n" + prompt_text),
-                ]
-
-                response_dict = call_gemini_with_contents(
-                    contents=contents,
-                    model_name=model_name,
-                    result_parsing_func=get_llm_parser(model_name, return_json=True),
-                    generation_configs={
-                        "temperature": 0.0,
-                        "system_instruction": sxs_paper_quality_system_prompt,
-                    },
+                request = LLMRequest(
+                    parts=[
+                        Part.text_part("Paper 1:"),
+                        Part.pdf(paper1_path),
+                        Part.text_part("\n\nPaper 2:"),
+                        Part.pdf(paper2_path),
+                        Part.text_part("\n\n" + prompt_text),
+                    ],
+                    system=sxs_paper_quality_system_prompt,
+                    temperature=0.0,
                     check_parsed_response_not_none=True,
                 )
+
+            response_dict = llm.generate(request, model=model_name)
 
             succeed = True
             return (

@@ -28,7 +28,8 @@ from threading import Lock
 from utils.pdf_utils import get_paper_references_from_pdf, load_paper
 from utils.common_utils import create_log_folder
 from utils.content_parsing_utils import extract_paper_title_from_citation
-from utils.llm_backend_utils import call_llm_with_text_prompt
+from utils import llm
+from utils.llm import LLMRequest, Part
 
 from dotenv import load_dotenv  # type: ignore
 
@@ -182,10 +183,9 @@ class ReferenceF1V1Evaluator:
             paper_text=paper_text, references_str=references_str
         )
         try:
-            output = call_llm_with_text_prompt(
-                prompt=prompt,
-                model_name=self.model_name,
-                generation_configs={"temperature": 0.0},
+            output = llm.generate(
+                LLMRequest(parts=[Part.text_part(prompt)], temperature=0.0),
+                model=self.model_name,
             )
             parsed_priorities = output.get("parsed_response", {})
             if not parsed_priorities:

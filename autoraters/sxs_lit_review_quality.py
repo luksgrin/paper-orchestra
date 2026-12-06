@@ -18,7 +18,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from utils.pdf_utils import load_paper
-from utils.llm_backend_utils import call_llm_with_text_prompt
+from utils import llm
+from utils.llm import LLMRequest, Part
 from autoraters.prompts.sxs_quality_prompts import sxs_lit_review_quality_system_prompt
 
 # Global lock for file writing
@@ -37,13 +38,13 @@ def rate_sxs_lit_review(
     while (not succeed) and cur_try < max_retries:
         try:
             if "gemini" in model_name:
-                response_dict = call_llm_with_text_prompt(
-                    prompt=prompt,
-                    model_name=model_name,
-                    generation_configs={
-                        "system_instruction": sxs_lit_review_quality_system_prompt,
-                        "temperature": 0.0,
-                    },
+                response_dict = llm.generate(
+                    LLMRequest(
+                        parts=[Part.text_part(prompt)],
+                        system=sxs_lit_review_quality_system_prompt,
+                        temperature=0.0,
+                    ),
+                    model=model_name,
                 )
                 succeed = True
                 return (
@@ -52,12 +53,12 @@ def rate_sxs_lit_review(
                     else response_dict
                 )
             elif "gpt" in model_name:
-                response_dict = call_llm_with_text_prompt(
-                    prompt=prompt,
-                    model_name=model_name,
-                    generation_configs={
-                        "system_instruction": sxs_lit_review_quality_system_prompt,
-                    },
+                response_dict = llm.generate(
+                    LLMRequest(
+                        parts=[Part.text_part(prompt)],
+                        system=sxs_lit_review_quality_system_prompt,
+                    ),
+                    model=model_name,
                 )
                 succeed = True
                 return (

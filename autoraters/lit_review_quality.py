@@ -21,7 +21,9 @@ from pydantic import BaseModel, Field
 
 from pydantic import BaseModel, Field
 
-from utils.llm_backend_utils import call_llm_with_pdf
+from utils import llm
+from utils.llm import LLMRequest, Part
+from utils.pdf_utils import load_paper
 from autoraters.prompts.lit_review_quality_prompts import (
     lit_review_quality_system_prompt,
 )
@@ -74,13 +76,26 @@ def rate_single_paper(
             sys_instruct = lit_review_quality_system_prompt.format(
                 avg_citation_count=avg_citation_count
             )
-            response_dict = call_llm_with_pdf(
-                pdf_path=paper_pdf_path,
-                prompt="Rate this paper.",
-                model_name=model_name,
-                system_instruction=sys_instruct,
-                temperature=0.0,
-            )
+            prompt = "Rate this paper."
+            if llm.supports(llm.CAP_PDF, model_name):
+                request = LLMRequest(
+                    parts=[Part.pdf(paper_pdf_path), Part.text_part(prompt)],
+                    system=sys_instruct,
+                    temperature=0.0,
+                )
+            else:
+                # Backends without PDF input get the extracted text (as the
+                # OpenAI path always did).
+                paper_text = load_paper(paper_pdf_path, min_size=100)
+                request = LLMRequest(
+                    parts=[
+                        Part.text_part(
+                            f"Paper Content:\n{paper_text}\n\nTask:\n{prompt}"
+                        )
+                    ],
+                    system=sys_instruct,
+                )
+            response_dict = llm.generate(request, model=model_name)
             succeed = True
             return response_dict["parsed_response"]
 
