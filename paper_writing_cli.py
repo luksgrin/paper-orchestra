@@ -546,6 +546,19 @@ def main():
         return
     resume_command = _resume_command(sys.argv, base_dir)
     stage = interrupted_stage(base_dir)
+    stop = (load_state(base_dir) or {}).get("stop") or {}
+    if stage is not None and stop.get("reason") == "fatal":
+        print(
+            f"\nThe run stopped during the '{stage}' stage because of a problem "
+            "that retrying cannot fix:\n\n"
+            f"  {stop.get('message')}\n\n"
+            f"Completed work is saved in {base_dir}. Fix the cause (for an "
+            "agent-CLI backend: install the CLI, log in to it, or set a model "
+            "it knows in paper-orchestra.toml), then resume with:\n\n"
+            f"  {resume_command}\n",
+            file=sys.stderr,
+        )
+        sys.exit(4)
     if stage is not None:
         print(
             f"\nThe run stopped during the '{stage}' stage because the model "

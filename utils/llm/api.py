@@ -16,7 +16,8 @@
 
 Both entry points consult the on-disk call cache (``utils.llm.cache``) when
 ``PAPER_ORCHESTRA_CACHE_DIR`` is set, and both stop the run cleanly on a
-``UsageLimitError``: after the first one, every later call fails fast.
+``RunStopError`` (a ``UsageLimitError`` or a ``FatalBackendError``): after
+the first one, every later call fails fast.
 Backend calls (not cache hits) pass through an optional concurrency cap
 (``set_max_concurrency``, or a backend's ``default_max_concurrency``).
 """
@@ -37,36 +38,49 @@ from utils.llm.types import (
     CapabilityError,
     ImageRequest,
     LLMRequest,
+    RunStopError,
     UsageLimitError,
     split_model,
 )
 
-_usage_limit_lock = threading.Lock()
-_usage_limit_error: Optional[UsageLimitError] = None
+_stop_lock = threading.Lock()
+_stop_error: Optional[RunStopError] = None
 
 
-def _record_usage_limit(error: UsageLimitError) -> None:
-    global _usage_limit_error
-    with _usage_limit_lock:
-        if _usage_limit_error is None:
-            _usage_limit_error = error
+def _record_stop(error: RunStopError) -> None:
+    global _stop_error
+    with _stop_lock:
+        if _stop_error is None:
+            _stop_error = error
 
 
-def _raise_if_usage_limited() -> None:
-    error = _usage_limit_error
+def _raise_if_stopped() -> None:
+    error = _stop_error
     if error is not None:
-        raise UsageLimitError(f"Usage limit reached earlier in this run: {error}")
+        if isinstance(error, UsageLimitError):
+            raise UsageLimitError(f"Usage limit reached earlier in this run: {error}")
+        raise type(error)(f"The run was stopped earlier: {error}")
+
+
+def stop_error() -> Optional[RunStopError]:
+    """The first RunStopError (usage limit or fatal backend error) raised in
+    this process since the last reset, or None."""
+    return _stop_error
 
 
 def usage_limit_error() -> Optional[UsageLimitError]:
     """The first UsageLimitError raised in this process since the last reset."""
-    return _usage_limit_error
+    error = _stop_error
+    return error if isinstance(error, UsageLimitError) else None
 
 
-def reset_usage_limit() -> None:
-    global _usage_limit_error
-    with _usage_limit_lock:
-        _usage_limit_error = None
+def reset_stop() -> None:
+    global _stop_error
+    with _stop_lock:
+        _stop_error = None
+
+
+reset_usage_limit = reset_stop  # the older name
 
 
 # --- concurrency -------------------------------------------------------------
@@ -184,7 +198,7 @@ def generate(
     backend_impl = get_backend(resolve_backend_name(model, backend))
     check_capabilities(backend_impl, request)
     _check_model(backend_impl, model)
-    _raise_if_usage_limited()
+    _raise_if_stopped()
 
     use_cache = cache.cache_dir() is not None
     if use_cache:
@@ -203,10 +217,10 @@ def generate(
 
     try:
         with _Slot(backend_impl):
-            _raise_if_usage_limited()
+            _raise_if_stopped()
             result = backend_impl.generate(request, model)
-    except UsageLimitError as e:
-        _record_usage_limit(e)
+    except RunStopError as e:
+        _record_stop(e)
         raise
 
     if use_cache and result.get("raw_response") is not None:
@@ -249,7 +263,7 @@ def generate_image(
         base_interval_sec=base_interval_sec,
         extra_config=dict(extra_config or {}),
     )
-    _raise_if_usage_limited()
+    _raise_if_stopped()
 
     img_base64 = None
     use_cache = cache.cache_dir() is not None
@@ -264,10 +278,10 @@ def generate_image(
     if img_base64 is None:
         try:
             with _Slot(backend_impl):
-                _raise_if_usage_limited()
+                _raise_if_stopped()
                 img_base64 = backend_impl.generate_image(request, model)
-        except UsageLimitError as e:
-            _record_usage_limit(e)
+        except RunStopError as e:
+            _record_stop(e)
             raise
         if use_cache and img_base64:
             cache.write_entry(key, occurrence, fingerprint, img_base64)
