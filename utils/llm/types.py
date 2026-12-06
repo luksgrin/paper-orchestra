@@ -37,6 +37,42 @@ class BackendUnavailableError(ImportError):
     """The SDK a backend needs is not installed."""
 
 
+class ModelSpec(str):
+    """A model name that also carries the backend to use for it.
+
+    It *is* the model-name string (so code that prints, compares or tests
+    model names keeps working unchanged) plus a ``backend`` attribute, which
+    ``generate``/``generate_image`` honor. The pipeline resolves each role
+    from the configuration into a ModelSpec once and passes it down. An empty
+    model name means "the backend's own default model". Picklable, so it
+    crosses into worker processes.
+    """
+
+    backend: Optional[str]
+
+    def __new__(cls, model: str, backend: Optional[str] = None):
+        obj = super().__new__(cls, model or "")
+        obj.backend = backend or None
+        return obj
+
+    def __reduce__(self):
+        return (ModelSpec, (str(self), self.backend))
+
+    def __repr__(self) -> str:
+        return f"ModelSpec({str(self)!r}, backend={self.backend!r})"
+
+    @property
+    def model(self) -> str:
+        return str(self)
+
+
+def split_model(model, backend: Optional[str] = None):
+    """(model name, explicit backend or None) for a str or ModelSpec."""
+    if backend is None:
+        backend = getattr(model, "backend", None)
+    return ("" if model is None else str(model)), backend
+
+
 class UsageLimitError(RuntimeError):
     """The backend hit a usage limit or quota; waiting, not retrying, helps.
 

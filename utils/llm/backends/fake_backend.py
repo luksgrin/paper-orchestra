@@ -42,6 +42,7 @@ class FakeBackend:
     """
 
     default_parser = staticmethod(parse_gemini_json_results)
+    requires_model = False  # accepts "" (backend default), like agent CLIs
 
     def __init__(
         self,

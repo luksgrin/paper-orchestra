@@ -117,12 +117,12 @@ def test_capability_error(fake, request_kwargs, missing):
     assert backend.calls == []  # refused before the backend is called
 
 
-def test_openai_rejects_web_search_and_pdf_before_any_call(openai_client):
+def test_openai_rejects_web_search_before_any_call(openai_client):
     with pytest.raises(llm.CapabilityError, match="web_search"):
         llm.generate(LLMRequest(parts=[Part.text_part("x")], web_search=True), "gpt-5")
-    with pytest.raises(llm.CapabilityError, match="pdf"):
-        llm.generate(LLMRequest(parts=[Part.pdf(data=b"%PDF")]), "gpt-5")
     openai_client.chat.completions.create.assert_not_called()
+    # PDFs are accepted (sent as extracted text), but not reported as native.
+    assert not llm.supports("pdf", "gpt-5")
 
 
 def test_image_generation_capability_error(fake):

@@ -17,6 +17,8 @@
 Both entry points consult the on-disk call cache (``utils.llm.cache``) when
 ``PAPER_ORCHESTRA_CACHE_DIR`` is set, and both stop the run cleanly on a
 ``UsageLimitError``: after the first one, every later call fails fast.
+Backend calls (not cache hits) pass through an optional concurrency cap
+(``set_max_concurrency``, or a backend's ``default_max_concurrency``).
 """
 
 import base64
@@ -30,11 +32,13 @@ from utils.llm.registry import get_backend, resolve_backend_name
 from utils.llm.retry import parse_response
 from utils.llm.types import (
     CAP_IMAGE_GEN,
+    CAP_PDF,
     Backend,
     CapabilityError,
     ImageRequest,
     LLMRequest,
     UsageLimitError,
+    split_model,
 )
 
 _usage_limit_lock = threading.Lock()
@@ -65,13 +69,75 @@ def reset_usage_limit() -> None:
         _usage_limit_error = None
 
 
-def resolve_backend(model: str, backend: Optional[str] = None) -> Backend:
-    """Returns the backend instance a call with this model would use."""
-    return get_backend(resolve_backend_name(model, backend))
+# --- concurrency -------------------------------------------------------------
+
+_concurrency_lock = threading.Lock()
+_global_limit: Optional[int] = None
+_global_semaphore: Optional[threading.BoundedSemaphore] = None
+_backend_semaphores: Dict[str, threading.BoundedSemaphore] = {}
 
 
-def supports(capability: str, model: str, backend: Optional[str] = None) -> bool:
-    """True if the backend resolved for ``model`` has ``capability``.
+def set_max_concurrency(limit: Optional[int]) -> None:
+    """Caps the number of simultaneous backend calls in this process.
+
+    ``None`` removes the process-wide cap; each backend's own
+    ``default_max_concurrency`` (if it declares one; the gemini and openai
+    backends do not) then applies per backend. Cache hits are not counted.
+    """
+    global _global_limit, _global_semaphore
+    if limit is not None and limit < 1:
+        raise ValueError(f"max_concurrency must be at least 1, got {limit}.")
+    with _concurrency_lock:
+        if limit != _global_limit:
+            _global_limit = limit
+            _global_semaphore = threading.BoundedSemaphore(limit) if limit else None
+
+
+def max_concurrency() -> Optional[int]:
+    return _global_limit
+
+
+def _semaphore_for(backend: Backend) -> Optional[threading.BoundedSemaphore]:
+    if _global_semaphore is not None:
+        return _global_semaphore
+    limit = getattr(backend, "default_max_concurrency", None)
+    if not limit:
+        return None
+    with _concurrency_lock:
+        sem = _backend_semaphores.get(backend.name)
+        if sem is None:
+            sem = _backend_semaphores[backend.name] = threading.BoundedSemaphore(limit)
+        return sem
+
+
+class _Slot:
+    def __init__(self, backend: Backend):
+        self.sem = _semaphore_for(backend)
+
+    def __enter__(self):
+        if self.sem is not None:
+            self.sem.acquire()
+
+    def __exit__(self, *exc):
+        if self.sem is not None:
+            self.sem.release()
+
+
+# --- resolution ---------------------------------------------------------------
+
+
+def resolve_backend(model, backend: Optional[str] = None) -> Backend:
+    """Returns the backend instance a call with this model would use.
+
+    ``model`` may be a plain model name or a ``ModelSpec`` carrying its
+    backend; an explicit ``backend`` argument wins over both.
+    """
+    name, backend = split_model(model, backend)
+    return get_backend(resolve_backend_name(name, backend))
+
+
+def supports(capability: str, model, backend: Optional[str] = None) -> bool:
+    """True if the backend resolved for ``model`` has ``capability`` natively.
 
     Call sites with a historical fallback (e.g. sending a PDF as extracted
     text to backends without PDF input) use this to choose their request.
@@ -81,26 +147,43 @@ def supports(capability: str, model: str, backend: Optional[str] = None) -> bool
 
 def check_capabilities(backend: Backend, request: LLMRequest) -> None:
     missing = request.required_capabilities() - set(backend.capabilities)
+    if CAP_PDF in missing and getattr(backend, "pdf_text_fallback", False):
+        missing.discard(CAP_PDF)  # the backend sends the PDF's text instead
     if missing:
         raise CapabilityError(
             f"The {backend.name!r} backend does not support "
             f"{', '.join(sorted(missing))} (needed by this request). "
             f"Supported: {', '.join(sorted(backend.capabilities)) or 'text only'}. "
-            "Choose another backend with --backend or PAPER_ORCHESTRA_BACKEND."
+            "Choose another backend for this role in paper-orchestra.toml or "
+            "with --backend."
+        )
+
+
+def _check_model(backend: Backend, model: str) -> None:
+    if not model and getattr(backend, "requires_model", True):
+        raise ValueError(
+            f"The {backend.name!r} backend needs an explicit model name, but "
+            'none was configured (an empty or "default" model means "the '
+            "backend's own default\", which only agent-CLI backends have). Set "
+            "the model for this role in paper-orchestra.toml or with the "
+            "matching --*_model_name flag."
         )
 
 
 def generate(
-    request: LLMRequest, model: str, backend: Optional[str] = None
+    request: LLMRequest, model, backend: Optional[str] = None
 ) -> Dict[str, Any]:
     """Runs one text-generation request.
 
-    Returns ``{"raw_response": str, "parsed_response": Any}``. ``backend``
-    names a registered backend; when omitted the ``PAPER_ORCHESTRA_BACKEND``
-    environment variable and then the model-name heuristic decide.
+    Returns ``{"raw_response": str, "parsed_response": Any}``. ``model`` is a
+    model name or a ``ModelSpec``. The backend is ``backend`` if given, else
+    the ModelSpec's, else the ``PAPER_ORCHESTRA_BACKEND`` environment variable,
+    else the model-name heuristic.
     """
-    backend_impl = resolve_backend(model, backend)
+    model, backend = split_model(model, backend)
+    backend_impl = get_backend(resolve_backend_name(model, backend))
     check_capabilities(backend_impl, request)
+    _check_model(backend_impl, model)
     _raise_if_usage_limited()
 
     use_cache = cache.cache_dir() is not None
@@ -119,7 +202,9 @@ def generate(
                 pass  # The parser now rejects it: call the model again.
 
     try:
-        result = backend_impl.generate(request, model)
+        with _Slot(backend_impl):
+            _raise_if_usage_limited()
+            result = backend_impl.generate(request, model)
     except UsageLimitError as e:
         _record_usage_limit(e)
         raise
@@ -131,7 +216,7 @@ def generate(
 
 def generate_image(
     prompt: str,
-    model: str,
+    model,
     *,
     aspect_ratio: str = "16:9",
     system: Optional[str] = None,
@@ -147,12 +232,15 @@ def generate_image(
     swallowed (returning None). A backend without image generation raises
     ``CapabilityError`` instead, since that is a configuration problem.
     """
-    backend_impl = resolve_backend(model, backend)
+    model, backend = split_model(model, backend)
+    backend_impl = get_backend(resolve_backend_name(model, backend))
     if CAP_IMAGE_GEN not in backend_impl.capabilities:
         raise CapabilityError(
             f"The {backend_impl.name!r} backend cannot generate images "
-            f"(model {model!r})."
+            f"(model {model!r}). Configure the [image] section of "
+            "paper-orchestra.toml with a backend that can, or remove it."
         )
+    _check_model(backend_impl, model)
     request = ImageRequest(
         prompt=prompt,
         system=system,
@@ -175,7 +263,9 @@ def generate_image(
 
     if img_base64 is None:
         try:
-            img_base64 = backend_impl.generate_image(request, model)
+            with _Slot(backend_impl):
+                _raise_if_usage_limited()
+                img_base64 = backend_impl.generate_image(request, model)
         except UsageLimitError as e:
             _record_usage_limit(e)
             raise
