@@ -60,6 +60,8 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     SMTP_PASSWORD=your_password
     ```
 
+    The Semantic Scholar key is optional but recommended ([request one here](https://www.semanticscholar.org/product/api#api-key-form)). The literature agent verifies every candidate paper on Semantic Scholar; without a key, requests share a pool with all unauthenticated users and are often rejected with HTTP 429. The pipeline then retries with backoff (up to about 2 minutes per lookup), stops looking up papers after several lookups in a row stay rate-limited, and logs how many candidate papers were dropped and why, so the paper may cite far fewer papers. With a key, lookups are paced at about one per second.
+
 ## Dataset
 
 The dataset used for paper generation is **not included** in this code repository. It will be released separately at a later date.

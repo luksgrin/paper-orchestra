@@ -14,9 +14,13 @@
 
 import warnings
 import os
+import random
 import requests
+import threading
 import time
-from typing import List, Dict, Union, Optional
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+from typing import Any, List, Dict, Union, Optional
 import datetime
 
 from dotenv import load_dotenv  # type: ignore
@@ -59,73 +63,251 @@ def fuzz_ratio(s1: str, s2: str) -> int:
     return int(round(100 * (1.0 - dist / lensum)))
 
 
-# --- SEMANTIC SCHOLAR UTILS ---
+# --- SEMANTIC SCHOLAR REQUESTS: PACING AND RETRIES ---
+
+S2_SEARCH_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
+
+# Pacing between requests from this process. With a key, Semantic Scholar
+# allows 1 request/second. Without one, requests share a pool with every
+# unauthenticated client in the world and are rejected with 429 whenever that
+# pool is busy, whatever our own rate; pacing then only keeps us polite, and
+# the retries below do the real work.
+MIN_INTERVAL_WITH_KEY = 1.1
+MIN_INTERVAL_WITHOUT_KEY = 1.5
+
+# Retries on 429, 5xx and network errors: exponential backoff from
+# RETRY_BASE_DELAY, capped at RETRY_MAX_DELAY per wait, with up to 50% jitter;
+# a Retry-After header, when sent, sets the wait instead. A lookup gives up
+# once its total time would exceed the bound below.
+RETRY_BASE_DELAY = 2.0
+RETRY_MAX_DELAY = 30.0
+MAX_WAIT_WITH_KEY = 60.0
+MAX_WAIT_WITHOUT_KEY = 120.0
+
+# Indirections so that tests can use a fake clock.
+_sleep = time.sleep
+_now = time.monotonic
+_random = random.random
 
 
-def s2_title_search(
-    title_query: str, year_hint: int = None, cutoff_date: str = None
-) -> Optional[Dict]:
-    headers = {"X-API-KEY": S2_API_KEY} if S2_API_KEY else {}
+def _api_key() -> Optional[str]:
+    return os.environ.get("SEMANTIC_SCHOLAR_API_KEY") or None
 
-    def is_date_valid(p_date, p_year, cutoff_str):
-        if not cutoff_str:
-            return True
-        try:
-            c_year, c_month = map(int, cutoff_str.split("-"))
-            cutoff_dt = datetime.datetime(c_year, c_month, 1)
-            if p_date:
-                try:
-                    p_dt = datetime.datetime.strptime(p_date, "%Y-%m-%d")
-                    return p_dt < cutoff_dt
-                except ValueError:
-                    pass
-            if p_year:
-                if p_year < c_year:
-                    return True
-                if p_year == c_year and c_month > 1:
-                    return True
-                return False
-            return True
-        except Exception:
-            return True
 
+class _Throttle:
+    """Process-wide request spacing shared by all threads. A rate-limited
+    request also pushes back the next slot, so other threads back off too."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._next = None
+
+    def reset(self):
+        with self._lock:
+            self._next = None
+
+    def wait(self, interval: float) -> None:
+        with self._lock:
+            now = _now()
+            start = now if self._next is None else max(now, self._next)
+            self._next = start + interval
+        if start > now:
+            _sleep(start - now)
+
+    def defer(self, until: float) -> None:
+        with self._lock:
+            if self._next is None or until > self._next:
+                self._next = until
+
+
+_THROTTLE = _Throttle()
+
+
+def _retry_after_seconds(headers) -> Optional[float]:
+    value = (headers or {}).get("Retry-After")
+    if value is None:
+        return None
     try:
-        rsp = requests.get(
-            "https://api.semanticscholar.org/graph/v1/paper/search",
-            headers=headers,
-            params={
-                "query": title_query,
-                "limit": 3,
-                "fields": "title,authors,venue,year,abstract,citationCount,journal,publicationDate",
-            },
-            timeout=5,
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(value)
+        now = datetime.datetime.now(when.tzinfo or datetime.timezone.utc)
+        return max(0.0, (when - now).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass
+class S2Response:
+    status: str  # "ok", "rate_limited", "unavailable" or "error"
+    data: Any = None  # parsed JSON body when status == "ok"
+    detail: str = ""
+    attempts: int = 0
+
+
+def s2_get(
+    url: str,
+    params: Dict[str, Any],
+    timeout: float = 10,
+    max_total_wait: Optional[float] = None,
+    api_key: Optional[str] = None,
+) -> S2Response:
+    """GET a Semantic Scholar endpoint with pacing and bounded retries.
+
+    Retries 429, 5xx and network errors; any other non-200 status is final.
+    Never raises for HTTP or network failures. The key (``api_key``, else
+    SEMANTIC_SCHOLAR_API_KEY) is sent only as a header and never logged.
+    """
+    key = api_key or _api_key()
+    headers = {"X-API-KEY": key} if key else {}
+    interval = MIN_INTERVAL_WITH_KEY if key else MIN_INTERVAL_WITHOUT_KEY
+    if max_total_wait is None:
+        max_total_wait = MAX_WAIT_WITH_KEY if key else MAX_WAIT_WITHOUT_KEY
+
+    start = _now()
+    attempt = 0
+    while True:
+        attempt += 1
+        _THROTTLE.wait(interval)
+        retry_after = None
+        try:
+            rsp = requests.get(url, headers=headers, params=params, timeout=timeout)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            status, last = None, f"network error ({type(e).__name__})"
+        else:
+            status = rsp.status_code
+            if status == 200:
+                try:
+                    return S2Response("ok", rsp.json(), attempts=attempt)
+                except ValueError:
+                    return S2Response("error", None, "invalid JSON", attempt)
+            if status != 429 and status < 500:
+                return S2Response("error", None, f"HTTP {status}", attempt)
+            retry_after = _retry_after_seconds(getattr(rsp, "headers", None))
+            last = f"HTTP {status}"
+
+        if retry_after is not None:
+            delay = retry_after
+        else:
+            delay = min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * 2 ** (attempt - 1))
+            delay *= 1 + 0.5 * _random()
+        now = _now()
+        if now - start + delay > max_total_wait:
+            kind = "rate_limited" if status == 429 else "unavailable"
+            return S2Response(
+                kind,
+                None,
+                f"{last} after {attempt} attempts in {now - start:.0f}s",
+                attempt,
+            )
+        _THROTTLE.defer(now + delay)
+
+
+# --- SEMANTIC SCHOLAR TITLE SEARCH ---
+
+S2_SEARCH_FIELDS = (
+    "title,authors,venue,year,abstract,citationCount,journal,publicationDate"
+)
+MATCH_THRESHOLD = 70  # accepted when the score (+10 for a matching year) is above
+
+# Lookup outcomes (S2Lookup.reason).
+FOUND = "found"
+RATE_LIMITED = "rate_limited"
+UNAVAILABLE = "unavailable"
+NO_MATCH = "no_match"
+BELOW_THRESHOLD = "below_threshold"
+AFTER_CUTOFF = "after_cutoff"
+ERROR = "error"
+
+
+@dataclass
+class S2Lookup:
+    paper: Optional[Dict]
+    reason: str
+    detail: str = ""
+
+
+def _is_date_valid(p_date, p_year, cutoff_str):
+    if not cutoff_str:
+        return True
+    try:
+        c_year, c_month = map(int, cutoff_str.split("-"))
+        cutoff_dt = datetime.datetime(c_year, c_month, 1)
+        if p_date:
+            try:
+                p_dt = datetime.datetime.strptime(p_date, "%Y-%m-%d")
+                return p_dt < cutoff_dt
+            except ValueError:
+                pass
+        if p_year:
+            if p_year < c_year:
+                return True
+            if p_year == c_year and c_month > 1:
+                return True
+            return False
+        return True
+    except Exception:
+        return True
+
+
+def s2_lookup(
+    title_query: str, year_hint: int = None, cutoff_date: str = None
+) -> S2Lookup:
+    """Finds the Semantic Scholar record for a title, with the reason when
+    there is none. A search that returns no acceptable result is final (not
+    retried); only rate limiting, server errors and network errors are."""
+    try:
+        rsp = s2_get(
+            S2_SEARCH_URL,
+            params={"query": title_query, "limit": 3, "fields": S2_SEARCH_FIELDS},
         )
-        if rsp.status_code != 200:
-            return None
-        results = rsp.json().get("data", [])
+        if rsp.status != "ok":
+            return S2Lookup(None, rsp.status, rsp.detail)
+        results = (rsp.data or {}).get("data") or []
         if not results:
-            return None
+            return S2Lookup(None, NO_MATCH, "no search results")
 
         best_match = None
         highest_ratio = 0
+        best_excluded = 0  # best score among results after the cutoff date
+        best_seen = (0, None)
 
         for r in results:
             if not r.get("title"):
                 continue
-            if not is_date_valid(r.get("publicationDate"), r.get("year"), cutoff_date):
-                continue
-
             ratio = fuzz_ratio(title_query.lower(), r["title"].lower())
             if year_hint and r.get("year") == year_hint:
                 ratio += 10
+            if ratio > best_seen[0]:
+                best_seen = (ratio, r["title"])
+            if not _is_date_valid(r.get("publicationDate"), r.get("year"), cutoff_date):
+                best_excluded = max(best_excluded, ratio)
+                continue
 
             if ratio > highest_ratio:
                 highest_ratio = ratio
                 best_match = r
 
-        if highest_ratio > 70:
-            return best_match
-        return None
+        if highest_ratio > MATCH_THRESHOLD:
+            return S2Lookup(best_match, FOUND)
+        if best_excluded > MATCH_THRESHOLD:
+            return S2Lookup(None, AFTER_CUTOFF, f"published after {cutoff_date}")
+        if best_seen[1] is None:
+            return S2Lookup(None, NO_MATCH, "no titled results")
+        return S2Lookup(
+            None,
+            BELOW_THRESHOLD,
+            f"best: {best_seen[1]!r} (score {best_seen[0]})",
+        )
     except Exception as e:
         print(f"      ⚠️ S2 Error for '{title_query}': {e}")
-        return None
+        return S2Lookup(None, ERROR, str(e))
+
+
+def s2_title_search(
+    title_query: str, year_hint: int = None, cutoff_date: str = None
+) -> Optional[Dict]:
+    """The matching Semantic Scholar record, or None (see s2_lookup)."""
+    return s2_lookup(title_query, year_hint, cutoff_date).paper

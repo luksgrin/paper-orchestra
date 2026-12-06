@@ -27,7 +27,27 @@ from methods.prompts.literature_review_agent import (
 from utils.config import model_for
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_latex_results
-from utils.scholar_utils import s2_title_search
+from utils import scholar_utils
+from utils.scholar_utils import s2_lookup
+
+# Why a discovery candidate did not end up in the paper list.
+DROP_REASONS = {
+    "duplicate": "duplicate of an earlier candidate",
+    scholar_utils.RATE_LIMITED: "rate-limited by Semantic Scholar after retries",
+    "skipped": "not looked up (Semantic Scholar kept rate-limiting)",
+    scholar_utils.UNAVAILABLE: "Semantic Scholar unavailable after retries",
+    scholar_utils.NO_MATCH: "no Semantic Scholar result",
+    scholar_utils.BELOW_THRESHOLD: "below the title-similarity threshold",
+    scholar_utils.AFTER_CUTOFF: "published after the cutoff date",
+    "no_abstract": "no abstract on Semantic Scholar",
+    scholar_utils.ERROR: "error",
+}
+# Outcomes that the same (title, year, cutoff) would get again: not re-queried
+# when a later candidate repeats the title.
+_FINAL_MISSES = {scholar_utils.NO_MATCH, scholar_utils.BELOW_THRESHOLD}
+# Consecutive lookups rate-limited after all retries before the run stops
+# querying Semantic Scholar (see _execute_tasks_in_parallel).
+MAX_CONSECUTIVE_RATE_LIMITED = 5
 
 
 class CandidatePaper(BaseModel):
@@ -91,6 +111,10 @@ class HybridLiteratureAgent:
 
         self.registry_lock = threading.Lock()
         self.print_lock = threading.Lock()
+        # (title, year, cutoff) whose lookup found no acceptable match.
+        self._s2_final_misses = set()
+        self.enrichment_counts = {}
+        self._last_lookup_queried = False
 
     def _safe_print(self, message: str):
         """Thread-safe printing to prevent garbled output."""
@@ -205,14 +229,71 @@ class HybridLiteratureAgent:
         self._safe_print(
             f"   📊 Phase 1b: Semantic Scholar Enrichment (Rate-limited, sequential)..."
         )
-        import time
-
+        # Requests are paced and retried in utils.scholar_utils; cached
+        # lookups and duplicates cost no request and no wait.
+        # After several lookups in a row exhaust their retries on rate limits,
+        # stop querying for this run (cached results are still used): each
+        # such lookup costs minutes and the rest would most likely fail too.
+        outcomes = []
+        consecutive_limited = 0
         for item in all_candidates_with_tasks:
-            # wait 1s per query to avoid SS rate limits!
-            time.sleep(1.0)
-            self._enrich_and_register_paper(
-                item["cand"], item["task"], registry, cutoff_date
+            offline = consecutive_limited >= MAX_CONSECUTIVE_RATE_LIMITED
+            reason = self._enrich_and_register_paper(
+                item["cand"], item["task"], registry, cutoff_date, offline=offline
             )
+            if reason == scholar_utils.RATE_LIMITED:
+                consecutive_limited += 1
+                if consecutive_limited == MAX_CONSECUTIVE_RATE_LIMITED:
+                    self._safe_print(
+                        f"   ⚠️ {consecutive_limited} Semantic Scholar lookups in a "
+                        "row were rate-limited after retries; skipping the "
+                        "remaining uncached lookups for this run."
+                    )
+            elif self._last_lookup_queried:
+                consecutive_limited = 0
+            outcomes.append((self._candidate_title(item["cand"]), reason))
+        self._report_enrichment(outcomes)
+
+    @staticmethod
+    def _candidate_title(cand):
+        return getattr(cand, "title", None) or cand.get("title")
+
+    def _report_enrichment(self, outcomes):
+        """Logs how many candidates were enriched and why the others were
+        dropped; returns the per-reason counts."""
+        counts = {}
+        for _, reason in outcomes:
+            counts[reason] = counts.get(reason, 0) + 1
+        added = counts.get("added", 0)
+        dropped = len(outcomes) - added
+        parts = [
+            f"{DROP_REASONS.get(r, r)}: {n}"
+            for r, n in sorted(counts.items(), key=lambda kv: -kv[1])
+            if r != "added"
+        ]
+        self._safe_print(
+            f"   📊 Semantic Scholar enrichment: {len(outcomes)} candidates, "
+            f"{added} added, {dropped} dropped"
+            + (f" ({'; '.join(parts)})" if parts else "")
+        )
+        for reason in DROP_REASONS:
+            if reason == "duplicate":
+                continue
+            titles = [t for t, r in outcomes if r == reason]
+            if titles:
+                self._safe_print(f"      dropped [{reason}]: " + " | ".join(titles))
+        limited = counts.get(scholar_utils.RATE_LIMITED, 0) + counts.get("skipped", 0)
+        if limited:
+            self._safe_print(
+                f"   ⚠️ {limited} candidates are missing because Semantic Scholar "
+                "kept rate-limiting the lookups. Set "
+                "SEMANTIC_SCHOLAR_API_KEY for a dedicated rate limit "
+                "(https://www.semanticscholar.org/product/api#api-key-form), then "
+                "re-run with --restart-from literature: successful lookups and "
+                "model calls are replayed from the cache."
+            )
+        self.enrichment_counts = counts
+        return counts
 
     def _collect_search_tasks(self, outline: Dict) -> List[Dict]:
         tasks = []
@@ -331,33 +412,61 @@ class HybridLiteratureAgent:
                 retry_count += 1
         return []
 
-    def _enrich_and_register_paper(self, cand, task, registry, cutoff_date):
-        cand_title = getattr(cand, "title", None) or cand.get("title")
+    def _enrich_and_register_paper(
+        self, cand, task, registry, cutoff_date, offline: bool = False
+    ) -> str:
+        """Looks the candidate up on Semantic Scholar and registers it.
+        Returns "added" or the reason it was dropped (see DROP_REASONS).
+        With offline=True only a cached result is used."""
+        cand_title = self._candidate_title(cand)
         cand_year = getattr(cand, "year", None) or cand.get("year")
         cand_reason = getattr(cand, "reason", None) or cand.get("reason", "")
 
         norm_title = self._normalize_title(cand_title)
+        self._last_lookup_queried = False
 
         with self.registry_lock:
             if norm_title in registry:
-                return
+                return "duplicate"
+            miss_key = (norm_title, cand_year, cutoff_date)
+            if miss_key in self._s2_final_misses:
+                return "duplicate"
 
         try:
             # Cached with the model calls (when caching is on), so a resumed
             # run sees the same Semantic Scholar data and builds the same
-            # writer prompt.
+            # writer prompt. Misses are not cached, so a resumed run retries
+            # only those.
+            lookup = {}
+
+            def compute():
+                if offline:
+                    result = scholar_utils.S2Lookup(None, "skipped")
+                else:
+                    self._last_lookup_queried = True
+                    result = s2_lookup(cand_title, cand_year, cutoff_date)
+                lookup["result"] = result
+                return result.paper
+
             s2_data = llm.cache.memoize_json(
                 "semantic_scholar",
                 ["s2_title_search", cand_title, cand_year, cutoff_date],
-                lambda: s2_title_search(cand_title, cand_year, cutoff_date),
+                compute,
             )
+
+            if not s2_data:
+                reason = lookup["result"].reason if lookup else scholar_utils.NO_MATCH
+                if reason in _FINAL_MISSES:
+                    with self.registry_lock:
+                        self._s2_final_misses.add(miss_key)
+                return reason
 
             if s2_data:
                 if not self._is_paper_allowed(s2_data, cutoff_date):
-                    return
+                    return scholar_utils.AFTER_CUTOFF
 
                 if not s2_data.get("abstract", ""):
-                    return
+                    return "no_abstract"
 
                 authors_list = [a["name"] for a in s2_data.get("authors", [])]
                 j_info = s2_data.get("journal") or {}
@@ -389,13 +498,16 @@ class HybridLiteratureAgent:
                 final_norm_title = self._normalize_title(full_obj.title)
 
                 with self.registry_lock:
-                    if final_norm_title not in registry:
-                        registry[final_norm_title] = full_obj
-                        self._safe_print(
-                            f"      -> 📚 Added enriched paper: {full_obj.title}"
-                        )
+                    if final_norm_title in registry:
+                        return "duplicate"
+                    registry[final_norm_title] = full_obj
+                    self._safe_print(
+                        f"      -> 📚 Added enriched paper: {full_obj.title}"
+                    )
+                return "added"
         except Exception as e:
-            pass
+            self._safe_print(f"      ⚠️ Enrichment failed for '{cand_title}': {e}")
+            return scholar_utils.ERROR
 
     def _is_paper_allowed(self, s2_data: Dict, cutoff_date_str: str) -> bool:
         if not cutoff_date_str:

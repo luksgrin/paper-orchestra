@@ -269,6 +269,7 @@ def test_content_refinement_formatting_fix(fake, tmp_path, refinement_env):
 
 def test_literature_review_agent(fake, tmp_path, monkeypatch):
     import methods.agents.literature_review_agent as lit
+    from utils.scholar_utils import S2Lookup
     from methods.prompts.literature_review_agent import (
         literature_review_agent_writter_prompt,
     )
@@ -287,7 +288,9 @@ def test_literature_review_agent(fake, tmp_path, monkeypatch):
             "journal": None,
         }
 
-    monkeypatch.setattr(lit, "s2_title_search", s2_title_search)
+    monkeypatch.setattr(
+        lit, "s2_lookup", lambda *a: S2Lookup(s2_title_search(*a), "found")
+    )
 
     def respond(req, model):
         if req.web_search:

@@ -196,6 +196,7 @@ def _fake_grid(pdf_path, output_dir, scale=2.0):
 def env(monkeypatch, tmp_path):
     """Common patches: no sleeping, Semantic Scholar stubbed, cache on."""
     import methods.agents.literature_review_agent as lit
+    from utils.scholar_utils import S2Lookup
     import utils.paper_banana_utils as pb
 
     monkeypatch.setattr(time, "sleep", lambda s: None)
@@ -214,7 +215,7 @@ def env(monkeypatch, tmp_path):
             "journal": None,
         }
 
-    monkeypatch.setattr(lit, "s2_title_search", s2)
+    monkeypatch.setattr(lit, "s2_lookup", lambda *a: S2Lookup(s2(*a), "found"))
     monkeypatch.setattr(pb, "PB_DIR", str(tmp_path / "no_paperbanana"))
     monkeypatch.setenv(llm.CACHE_DIR_ENV_VAR, str(tmp_path / "out" / ".llm_cache"))
     monkeypatch.setenv(llm.BACKEND_ENV_VAR, "fake")
