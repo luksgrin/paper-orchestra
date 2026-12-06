@@ -16,14 +16,10 @@ import os
 import traceback
 import json
 import shutil
-from google.genai import types  # type: ignore
 
 from utils.pdf_utils import compile_latex, load_paper, pdf_to_grid_images
-from utils.gemini_utils import (
-    call_gemini_with_contents,
-    parse_gemini_json_latex_response,
-    call_gemini_with_images,
-)
+from utils import llm
+from utils.llm import LLMRequest, Part, parse_gemini_json_latex_response
 
 from autoraters.agent_review import perform_review_agentreview
 
@@ -162,10 +158,12 @@ Respond in JSON format with the following structure:
 ```
 """
             )
-            response_dict = call_gemini_with_images(
-                prompt=prompt,
-                images=image_paths,
-                model_name=self.model_name,
+            response_dict = llm.generate(
+                LLMRequest(
+                    parts=[Part.text_part(prompt)]
+                    + [Part.image(path) for path in image_paths]
+                ),
+                model=self.model_name,
             )
 
             formatting_review = response_dict["parsed_response"]
@@ -285,21 +283,18 @@ INSTRUCTION:
 
             valid_pdf_for_context = final_valid_pdf_path
 
-            with open(valid_pdf_for_context, "rb") as f:
-                pdf_bytes = f.read()
-
             print(" >> calling Refinement Agent...")
             try:
-                response_dict = call_gemini_with_contents(
-                    contents=[
-                        types.Part.from_bytes(
-                            data=pdf_bytes, mime_type="application/pdf"
-                        ),
-                        types.Part.from_text(text=user_prompt_text),
-                    ],
-                    generation_configs={"system_instruction": self.system_prompt},
-                    model_name=self.model_name,
-                    result_parsing_func=parse_gemini_json_latex_response,
+                response_dict = llm.generate(
+                    LLMRequest(
+                        parts=[
+                            Part.pdf(valid_pdf_for_context),
+                            Part.text_part(user_prompt_text),
+                        ],
+                        system=self.system_prompt,
+                        parser=parse_gemini_json_latex_response,
+                    ),
+                    model=self.model_name,
                 )
 
                 parsed = json.loads(response_dict["parsed_response"])
@@ -517,13 +512,13 @@ block.
 """
 
             try:
-                response_dict = call_gemini_with_contents(
-                    contents=[
-                        types.Part.from_text(text=prompt),
-                    ],
-                    model_name=self.model_name,
-                    result_parsing_func=lambda x: {"raw_response": x},
-                    check_parsed_response_not_none=False,
+                response_dict = llm.generate(
+                    LLMRequest(
+                        parts=[Part.text_part(prompt)],
+                        parser=lambda x: {"raw_response": x},
+                        check_parsed_response_not_none=False,
+                    ),
+                    model=self.model_name,
                 )
 
                 raw_response = response_dict["raw_response"]

@@ -63,15 +63,29 @@ def _module_available(module: str) -> bool:
         return False
 
 
-def _backend_extras(models):
-    return {"openai" if _is_openai_model(m) else "gemini" for m in models}
+def _extra_for_model(model_name: str, backend=None):
+    """The extra whose SDK a call with this model needs, or None.
+
+    An explicit backend wins over the model-name heuristic, as in
+    utils.llm.resolve_backend_name. Backends other than gemini/openai need
+    no SDK extra.
+    """
+    if backend:
+        return backend if backend in _MODULE_FOR_EXTRA else None
+    return "openai" if _is_openai_model(model_name) else "gemini"
 
 
-def _check_backend_extras(models):
+def _backend_extras(models, backend=None):
+    return {e for e in (_extra_for_model(m, backend) for m in models) if e}
+
+
+def _check_backend_extras(models, backend=None):
     """Exits with an install hint if a selected model's SDK is missing."""
-    needed = _backend_extras(models)
+    needed = _backend_extras(models, backend)
     for model in models:
-        extra = "openai" if _is_openai_model(model) else "gemini"
+        extra = _extra_for_model(model, backend)
+        if extra is None:
+            continue
         module = _MODULE_FOR_EXTRA[extra]
         if not _module_available(module):
             print(
@@ -99,8 +113,7 @@ def _import_write_single_paper(use_plotting: bool, models=()):
             _install_hint(
                 extra,
                 e.name,
-                " The pipeline currently imports this SDK at startup, even when "
-                "the selected models do not use it.",
+                "",
                 extras=_backend_extras(models),
             ),
             file=sys.stderr,
@@ -209,6 +222,14 @@ def main():
         help="Maximum rounds of self-correction in the plotting agent.",
     )
 
+    parser.add_argument(
+        "--backend",
+        default=None,
+        help="LLM backend for every model call (e.g. gemini, openai). "
+        "Default: the PAPER_ORCHESTRA_BACKEND environment variable, else "
+        "chosen per model name (gpt/o1/o3 -> openai, otherwise gemini).",
+    )
+
     args = parser.parse_args()
 
     # Load API keys from a .env in the current directory. The utils modules
@@ -232,7 +253,22 @@ def main():
     models = [args.writer_model_name, args.reflection_model_name]
     if args.use_plotting:
         models += [args.plotting_model_name, args.image_model_name]
-    _check_backend_extras(models)
+    # Set through the environment (not a module global) so that worker
+    # processes of the batch runner resolve the same backend.
+    if args.backend:
+        os.environ["PAPER_ORCHESTRA_BACKEND"] = args.backend
+    backend = os.environ.get("PAPER_ORCHESTRA_BACKEND", "").strip() or None
+    if backend:
+        from utils.llm import available_backends
+
+        if backend not in available_backends():
+            print(
+                f"Error: unknown backend '{backend}'. Available: "
+                f"{', '.join(available_backends())}.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    _check_backend_extras(models, backend)
     write_single_paper = _import_write_single_paper(args.use_plotting, models)
 
     if args.output_dir:

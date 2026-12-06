@@ -13,9 +13,9 @@
 # limitations under the License.
 
 from utils.common_utils import load_md_file
-from utils.gemini_utils import call_gemini_with_contents
+from utils import llm
+from utils.llm import LLMRequest, Part
 import json
-from google.genai import types  # type: ignore
 
 from methods.prompts.outline_agent import outline_agent_system_prompt
 
@@ -35,23 +35,19 @@ class OutlineAgent:
         conference_guidelines_file: str,
         output_filepath: str = None,
     ):
-        contents = [
-            types.Part.from_text(
-                text=outline_agent_system_prompt.format(cutoff_date=self.cutoff_date)
+        # The system prompt is sent as the leading user part, as before.
+        parts = [
+            Part.text_part(
+                outline_agent_system_prompt.format(cutoff_date=self.cutoff_date)
             ),
-            types.Part.from_text(text="'idea.md':\n" + load_md_file(idea_file)),
-            types.Part.from_text(
-                text="'experimental_log.md':\n" + load_md_file(experimental_log_file)
+            Part.text_part("'idea.md':\n" + load_md_file(idea_file)),
+            Part.text_part(
+                "'experimental_log.md':\n" + load_md_file(experimental_log_file)
             ),
-            types.Part.from_text(
-                text="'template.tex':\n" + load_md_file(latex_template_file)
-            ),
-            types.Part.from_text(text=load_md_file(conference_guidelines_file)),
+            Part.text_part("'template.tex':\n" + load_md_file(latex_template_file)),
+            Part.text_part(load_md_file(conference_guidelines_file)),
         ]
-        response_dict = call_gemini_with_contents(
-            contents=contents,
-            model_name=self.model_name,
-        )
+        response_dict = llm.generate(LLMRequest(parts=parts), model=self.model_name)
         json_result = response_dict["parsed_response"]
         if output_filepath is not None:
             with open(output_filepath, "w") as f:

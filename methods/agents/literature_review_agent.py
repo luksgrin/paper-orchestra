@@ -20,13 +20,15 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict
 from pydantic import BaseModel
-from google.genai import types  # type: ignore
 
 from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
 )
-from utils.gemini_utils import call_gemini_with_contents, parse_gemini_latex_results
+from utils import llm
+from utils.llm import LLMRequest, Part, parse_gemini_latex_results
 from utils.scholar_utils import s2_title_search
+
+DISCOVERY_MODEL_NAME = "gemini-3-flash-preview"
 
 
 class CandidatePaper(BaseModel):
@@ -84,7 +86,6 @@ class HybridLiteratureAgent:
             "conference_guidelines.md": conference_guidelines_path,
         }
         self.context_files = self._load_context_files()
-        self.google_search_tool = types.Tool(google_search=types.GoogleSearch())
 
         self.registry_lock = threading.Lock()
         self.print_lock = threading.Lock()
@@ -461,13 +462,15 @@ class HybridLiteratureAgent:
             {DiscoveryResult.model_json_schema()}
             """
 
-        response_dict = call_gemini_with_contents(
-            model_name="gemini-3-flash-preview",
-            contents=[prompt],
-            generation_configs={
-                "tools": [self.google_search_tool],
-                "temperature": 0.1 if task.get("search_type") == "targeted" else 0.4,
-            },
+        # Discovery always used gemini-3-flash-preview with Google Search,
+        # whatever the writer model; web_search=True maps to that tool.
+        response_dict = llm.generate(
+            LLMRequest(
+                parts=[Part.text_part(prompt)],
+                web_search=True,
+                temperature=0.1 if task.get("search_type") == "targeted" else 0.4,
+            ),
+            model=DISCOVERY_MODEL_NAME,
         )
 
         if response_dict["parsed_response"]:
@@ -496,11 +499,16 @@ class HybridLiteratureAgent:
         )
 
         user_prompt = "Generate the LaTeX for Introduction and Related Work sections."
-        response_dict = call_gemini_with_contents(
-            model_name=self.model_name,
-            contents=[user_prompt, json.dumps(context_payload)],
-            generation_configs={"system_instruction": writer_system_prompt},
-            result_parsing_func=parse_gemini_latex_results,
+        response_dict = llm.generate(
+            LLMRequest(
+                parts=[
+                    Part.text_part(user_prompt),
+                    Part.text_part(json.dumps(context_payload)),
+                ],
+                system=writer_system_prompt,
+                parser=parse_gemini_latex_results,
+            ),
+            model=self.model_name,
         )
         return response_dict["parsed_response"]
 

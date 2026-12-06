@@ -12,42 +12,59 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
-from typing import Optional, Callable, Dict, Any
+"""Compatibility shim over ``utils.llm``.
 
-from google.genai import types
+Nothing in this repository imports it any more; it is kept so external
+scripts using these names keep working. New code should build an
+``LLMRequest`` and call ``utils.llm.generate``.
+"""
 
-from utils.gemini_utils import (
-    call_gemini_with_text_prompt,
+from typing import Any, Callable, Dict, Optional
+
+from utils import llm
+from utils.llm import Part
+from utils.llm.parsers import (
+    identity_parse,
     parse_gemini_json_results,
-    call_gemini_with_contents,
-    call_gemini_with_images,
-)
-from utils.openai_utils import (
-    call_openai_models_with_text_prompt,
-    call_openai_models_with_content,
     parse_openai_json_results,
-    get_openai_image_part_from_path,
 )
-from utils.pdf_utils import load_paper
-
-
-def identity_parse(response: str):
-    return response
 
 
 def get_llm_parser(model_name: str, return_json: bool = True) -> Callable:
     if not return_json:
         return identity_parse
 
-    if (
-        "gpt" in model_name.lower()
-        or "o1" in model_name.lower()
-        or "o3" in model_name.lower()
-    ):
+    if llm.is_openai_model_name(model_name):
         return parse_openai_json_results
     else:
         return parse_gemini_json_results
+
+
+def _request_from_configs(
+    parts,
+    generation_configs: Optional[Dict[str, Any]],
+    parser: Optional[Callable],
+    check_parsed_response_not_none: bool,
+) -> llm.LLMRequest:
+    configs = dict(generation_configs or {})
+    system = configs.pop("system_instruction", None)
+    temperature = configs.pop("temperature", None)
+    return llm.LLMRequest(
+        parts=parts,
+        system=system,
+        temperature=temperature,
+        parser=parser,
+        check_parsed_response_not_none=check_parsed_response_not_none,
+        extra_config=configs,
+    )
+
+
+def _parser_for(result_parsing_func, return_json):
+    # None lets the backend pick its default JSON parser, which is what
+    # get_llm_parser did for return_json=True.
+    if result_parsing_func is not None:
+        return result_parsing_func
+    return None if return_json else identity_parse
 
 
 def call_llm_with_text_prompt(
@@ -58,107 +75,31 @@ def call_llm_with_text_prompt(
     return_json: bool = True,
     result_parsing_func: Optional[Callable] = None,
 ) -> Dict[str, Any]:
-    """
-    Unified function to call either Gemini or OpenAI models based on the model_name.
-    """
-    parser = (
-        result_parsing_func
-        if result_parsing_func is not None
-        else get_llm_parser(model_name, return_json)
+    request = _request_from_configs(
+        [Part.text_part(prompt)],
+        generation_configs,
+        _parser_for(result_parsing_func, return_json),
+        check_parsed_response_not_none,
     )
-
-    if generation_configs is None:
-        generation_configs = {}
-
-    if (
-        "gpt" in model_name.lower()
-        or "o1" in model_name.lower()
-        or "o3" in model_name.lower()
-    ):
-        system_prompt = None
-        configs_for_openai = dict(generation_configs) if generation_configs else {}
-        if "system_instruction" in configs_for_openai:
-            system_prompt = configs_for_openai.pop("system_instruction")
-        if "temperature" in configs_for_openai:
-            configs_for_openai.pop("temperature")
-
-        response_dict = call_openai_models_with_text_prompt(
-            prompt=prompt,
-            model_name=model_name,
-            generation_configs=configs_for_openai,
-            result_parsing_func=parser,
-            check_parsed_response_not_none=check_parsed_response_not_none,
-            system_prompt=system_prompt,
-        )
-        return response_dict
-    else:
-        response_dict = call_gemini_with_text_prompt(
-            prompt=prompt,
-            model_name=model_name,
-            generation_configs=generation_configs,
-            result_parsing_func=parser,
-            check_parsed_response_not_none=check_parsed_response_not_none,
-        )
-        return response_dict
+    return llm.generate(request, model_name)
 
 
 def call_llm_with_images(
     prompt: str,
-    images: list[str],
+    images: list,
     model_name: str,
     generation_configs: Optional[Dict[str, Any]] = None,
     check_parsed_response_not_none: bool = True,
     return_json: bool = True,
     result_parsing_func: Optional[Callable] = None,
 ) -> Dict[str, Any]:
-    """
-    Unified function to call either Gemini or OpenAI models with images based on the model_name.
-    """
-    parser = (
-        result_parsing_func
-        if result_parsing_func is not None
-        else get_llm_parser(model_name, return_json)
+    request = _request_from_configs(
+        [Part.text_part(prompt)] + [Part.image(path) for path in images],
+        generation_configs,
+        _parser_for(result_parsing_func, return_json),
+        check_parsed_response_not_none,
     )
-
-    if generation_configs is None:
-        generation_configs = {}
-
-    if (
-        "gpt" in model_name.lower()
-        or "o1" in model_name.lower()
-        or "o3" in model_name.lower()
-    ):
-        system_prompt = None
-        # Copy to avoid side-effects on caller's dictionary
-        configs_for_openai = dict(generation_configs) if generation_configs else {}
-        if "system_instruction" in configs_for_openai:
-            system_prompt = configs_for_openai.pop("system_instruction")
-        if "temperature" in configs_for_openai:
-            configs_for_openai.pop("temperature")
-
-        content = [{"type": "text", "text": prompt}]
-        for image_path in images:
-            content.extend(get_openai_image_part_from_path(image_path))
-
-        response_dict = call_openai_models_with_content(
-            content=content,
-            model_name=model_name,
-            generation_configs=configs_for_openai,
-            result_parsing_func=parser,
-            check_parsed_response_not_none=check_parsed_response_not_none,
-            system_prompt=system_prompt,
-        )
-        return response_dict
-    else:
-        response_dict = call_gemini_with_images(
-            prompt=prompt,
-            images=images,
-            model_name=model_name,
-            generation_configs=generation_configs,
-            result_parsing_func=parser,
-            check_parsed_response_not_none=check_parsed_response_not_none,
-        )
-        return response_dict
+    return llm.generate(request, model_name)
 
 
 def call_llm_with_pdf(
@@ -171,52 +112,26 @@ def call_llm_with_pdf(
     return_json: bool = True,
     result_parsing_func: Optional[Callable] = None,
 ) -> Dict[str, Any]:
-    """
-    Unified function to evaluate a PDF.
-    Passes raw PDF bytes to Gemini, and extracted text to OpenAI.
-    """
-    parser = (
-        result_parsing_func
-        if result_parsing_func is not None
-        else get_llm_parser(model_name, return_json)
-    )
-
-    if (
-        "gpt" in model_name.lower()
-        or "o1" in model_name.lower()
-        or "o3" in model_name.lower()
-    ):
-        paper_text = load_paper(pdf_path, min_size=100)
-        full_prompt = f"Paper Content:\n{paper_text}\n\nTask:\n{prompt}"
-
-        generation_configs = {}
-        response_dict = call_openai_models_with_text_prompt(
-            prompt=full_prompt,
-            model_name=model_name,
-            generation_configs=generation_configs,
-            result_parsing_func=parser,
+    """Sends the PDF itself where the backend accepts PDFs, else its text."""
+    parser = _parser_for(result_parsing_func, return_json)
+    if llm.supports(llm.CAP_PDF, model_name):
+        request = llm.LLMRequest(
+            parts=[Part.pdf(pdf_path), Part.text_part(prompt)],
+            system=system_instruction,
+            temperature=temperature,
+            parser=parser,
             check_parsed_response_not_none=check_parsed_response_not_none,
-            system_prompt=system_instruction,
         )
-        return response_dict
     else:
-        with open(pdf_path, "rb") as f:
-            pdf_bytes = f.read()
+        from utils.pdf_utils import load_paper
 
-        contents = [
-            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
-            types.Part.from_text(text=prompt),
-        ]
-
-        generation_configs = {"temperature": temperature}
-        if system_instruction is not None:
-            generation_configs["system_instruction"] = system_instruction
-
-        response_dict = call_gemini_with_contents(
-            contents=contents,
-            model_name=model_name,
-            generation_configs=generation_configs,
-            result_parsing_func=parser,
+        paper_text = load_paper(pdf_path, min_size=100)
+        request = llm.LLMRequest(
+            parts=[
+                Part.text_part(f"Paper Content:\n{paper_text}\n\nTask:\n{prompt}")
+            ],
+            system=system_instruction,
+            parser=parser,
             check_parsed_response_not_none=check_parsed_response_not_none,
         )
-        return response_dict
+    return llm.generate(request, model_name)

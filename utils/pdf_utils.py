@@ -130,16 +130,18 @@ Here is the paper text:
 def extract_reference_from_pdf_text(
     paper_text: str, model_name: str = "gemini-3.1-pro-preview"
 ) -> str:
-    from utils.llm_backend_utils import call_llm_with_text_prompt
+    from utils import llm
 
     instructions = papaer_text_to_reference_text_prompt_template.format(
         paper_text=paper_text
     )
-    response_dict = call_llm_with_text_prompt(
-        prompt=instructions,
-        model_name=model_name,
-        check_parsed_response_not_none=False,
-        return_json=False,
+    response_dict = llm.generate(
+        llm.LLMRequest(
+            parts=[llm.Part.text_part(instructions)],
+            parser=llm.identity_parse,
+            check_parsed_response_not_none=False,
+        ),
+        model=model_name,
     )
     return response_dict["raw_response"].strip()
 
