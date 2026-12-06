@@ -376,8 +376,9 @@ def main():
     parser.add_argument(
         "--image_model_name",
         default=None,
-        help="Image-generation model for diagrams; turns image generation on. "
-        "Overrides the [image] model of the config file.",
+        help="Image-generation model for diagrams; turns image generation on "
+        "(it is off unless configured here or in the [image] section of the "
+        "config file, whatever the backend). Overrides the [image] model.",
     )
     parser.add_argument(
         "--plotting_max_critic_rounds",

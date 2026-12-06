@@ -46,7 +46,11 @@ def write_single_paper(
     unchanged are skipped (a resume). Returns True on success.
 
     Model names left as None come from paper-orchestra.toml (see
-    utils/config.py) or the built-in defaults. ``image_model_name=False`` turns image generation off.
+    utils/config.py) or the built-in defaults. Image generation is opt-in:
+    with ``image_model_name`` None it runs only if the configuration has an
+    [image] section; passing a model name turns it on with that model (and
+    the [image] backend, if one is configured); False turns it off. Without
+    it, figures planned as diagrams are skipped with a warning.
     """
     return run_paper(
         PaperConfig(

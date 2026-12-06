@@ -18,7 +18,7 @@ import base64
 import concurrent.futures
 
 from utils.common_utils import load_md_file
-from utils.config import active_config, model_for
+from utils.config import IMAGE_OPT_IN_HINT, active_config, model_for
 from utils.paper_banana_utils import (
     retrieve_few_shot_examples,
     predict_figure_content,
@@ -62,8 +62,8 @@ def process_single_figure(
         print(
             f"WARNING: skipping figure '{fig_plan.get('figure_id', 'Unknown')}' "
             f"({title!r}): it is planned as a diagram, which needs image "
-            "generation, and no [image] model is configured in "
-            "paper-orchestra.toml. The paper is written without this figure."
+            "generation, and image generation is not configured. The paper is "
+            "written without this figure. " + IMAGE_OPT_IN_HINT
         )
         return None
 

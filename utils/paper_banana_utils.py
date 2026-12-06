@@ -22,7 +22,7 @@ import json_repair
 from typing import Dict, Any, List, Tuple
 
 from utils import llm
-from utils.config import active_config, model_for
+from utils.config import IMAGE_OPT_IN_HINT, active_config, model_for
 from utils.llm import LLMRequest, Part, identity_parse
 
 cur_dir = os.path.dirname(os.path.realpath(__file__))
@@ -673,7 +673,7 @@ def generate_figure_visuals(
         if image_model_name is False:
             print(
                 "Warning: image generation is not configured, so the diagram "
-                "cannot be rendered."
+                "cannot be rendered. " + IMAGE_OPT_IN_HINT
             )
             return None
 

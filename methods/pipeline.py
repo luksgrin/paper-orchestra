@@ -89,7 +89,7 @@ from methods.run_state import (  # noqa: F401  (re-exported for callers)
     reset_run,
 )
 from utils import llm
-from utils.config import OrchestraConfig, active_config
+from utils.config import IMAGE_OPT_IN_HINT, OrchestraConfig, active_config
 
 MAX_STAGE_ATTEMPTS = 3
 _SDE_OWNER_VAR = "_PAPER_ORCHESTRA_SET_SOURCE_DATE_EPOCH"
@@ -141,7 +141,8 @@ class PaperConfig:
     research_cutoff: str = "2024-11"
     use_plotting: bool = False
     plotting_model_name: Optional[str] = None
-    # None: as configured; False: image generation off.
+    # None: as configured (off unless [image] is set); a name turns image
+    # generation on with that model; False: off.
     image_model_name: Any = None
     plotting_max_critic_rounds: int = 3
     max_reflections: int = 3
@@ -685,6 +686,17 @@ def run_paper(config: PaperConfig) -> bool:
         os.environ["SOURCE_DATE_EPOCH"] = str(state.data["source_date_epoch"])
         os.environ["FORCE_SOURCE_DATE"] = "1"
         os.environ[_SDE_OWNER_VAR] = "1"
+
+    previous_image = (state.data.get("models") or {}).get("image")
+    if config.use_plotting and previous_image and config.image_model_name is False:
+        # E.g. a run started when the built-in defaults still generated
+        # images implicitly: it does not keep doing so on resume.
+        print(
+            f"NOTICE: this run used image generation ({previous_image['model']}), "
+            "but image generation is not configured now. The plotting stage and "
+            "those after it run again, and figures planned as diagrams are "
+            "skipped. " + IMAGE_OPT_IN_HINT
+        )
 
     pipeline = PaperPipeline(config)
     names = stages_for(config.use_plotting)
