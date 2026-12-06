@@ -17,7 +17,7 @@
     from utils import llm
     response = llm.generate(
         llm.LLMRequest(parts=[llm.Part.text_part("...")], temperature=0.2),
-        model="gemini-3.1-pro-preview",
+        model=llm.ModelSpec("my-model", backend="gemini"),
     )
     response["parsed_response"]
 
@@ -39,8 +39,10 @@ from utils.llm.api import (
     check_capabilities,
     generate,
     generate_image,
+    max_concurrency,
     reset_usage_limit,
     resolve_backend,
+    set_max_concurrency,
     supports,
     usage_limit_error,
 )
@@ -72,6 +74,7 @@ from utils.llm.types import (
     CapabilityError,
     ImageRequest,
     LLMRequest,
+    ModelSpec,
     Part,
     UsageLimitError,
 )
@@ -83,6 +86,9 @@ __all__ = [
     "cache",
     "reset_usage_limit",
     "usage_limit_error",
+    "ModelSpec",
+    "max_concurrency",
+    "set_max_concurrency",
     "BACKEND_ENV_VAR",
     "Backend",
     "BackendUnavailableError",

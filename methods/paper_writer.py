@@ -32,8 +32,8 @@ def write_single_paper(
     latex_template_dir,
     idea_filename="idea_dense.md",
     experimental_log_filename="experimental_log.md",
-    writer_model_name: str = "gemini-3.1-pro-preview",
-    reflection_model_name: str = "gemini-3.1-pro-preview",
+    writer_model_name: str = None,
+    reflection_model_name: str = None,
     research_cutoff: str = "2024-11",
 ):
     """Writes one paper into ``base_dir``, using the figures provided in
@@ -42,6 +42,9 @@ def write_single_paper(
     Runs the stages in methods/pipeline.py. If ``base_dir`` holds a
     run_state.json from an earlier run, finished stages whose inputs are
     unchanged are skipped (a resume). Returns True on success.
+
+    Model names left as None come from paper-orchestra.toml (see
+    utils/config.py) or the built-in defaults.
     """
     return run_paper(
         PaperConfig(
@@ -223,7 +226,7 @@ def run_batch_writeup(
     date_str: str = "",
     idea_filename: str = "idea_sparse.md",
     experimental_log_filename: str = "experimental_log.md",
-    writer_model_name: str = "gemini-3.1-pro-preview",
+    writer_model_name: str = None,
     research_cutoff: str = "2024-11",
     n_papers=-1,
     max_workers=4,

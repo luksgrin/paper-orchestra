@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from utils.config import role_model
 from utils import llm
 from utils.llm import LLMRequest, Part
 
@@ -41,6 +42,6 @@ def extract_paper_title_from_citation(citation_text: str):
             parts=[Part.text_part(instruction)],
             check_parsed_response_not_none=False,
         ),
-        model="gemini-3-flash-preview",
+        model=role_model("fast"),
     )
     return response_dict["raw_response"].strip()

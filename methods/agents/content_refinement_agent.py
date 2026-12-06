@@ -17,6 +17,7 @@ import traceback
 import json
 import shutil
 
+from utils.config import model_for
 from utils.pdf_utils import compile_latex, load_paper, pdf_to_grid_images
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_json_latex_response
@@ -34,7 +35,7 @@ class ContentRefinementAgent:
         experimental_log_path: str,
         citation_map_path: str,
         guidelines_path: str,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = None,
         max_reflections: int = 3,
         work_dir: str = "./paper_workspace",
     ):
@@ -42,7 +43,7 @@ class ContentRefinementAgent:
         Agent responsible for refining a paper by dynamically generating reviews
         and addressing feedback in a loop.
         """
-        self.model_name = model_name
+        self.model_name = model_for("reflection", model_name)
         self.max_reflections = max_reflections
         self.system_prompt = content_refinement_agent_system_prompt
         self.work_dir = work_dir

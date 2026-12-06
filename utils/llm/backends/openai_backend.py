@@ -142,14 +142,39 @@ def to_openai_content(part: Part) -> dict:
         if mime_type is None:
             mime_type = get_image_mime_type(part.path or "", default="image/jpeg")
         return image_content_from_bytes(part.read_bytes(), mime_type)
-    raise CapabilityError(
-        "The 'openai' backend cannot take PDF parts; send extracted text instead."
+    # PDF: this backend has no PDF input, so it sends the extracted text,
+    # clearly delimited (the same extraction the autoraters always used).
+    return {"type": "text", "text": pdf_part_as_text(part)}
+
+
+def pdf_part_as_text(part: Part) -> str:
+    from utils.pdf_utils import load_paper
+
+    if part.path is not None:
+        text = load_paper(part.path, min_size=100)
+    else:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "document.pdf")
+            with open(path, "wb") as f:
+                f.write(part.data)
+            text = load_paper(path, min_size=100)
+    name = part.display_name()
+    return (
+        f"--- BEGIN PDF {name} (text extracted from the PDF) ---\n"
+        f"{text}\n"
+        f"--- END PDF {name} ---"
     )
 
 
 class OpenAIBackend:
     name = "openai"
     capabilities = {CAP_IMAGE_IN}
+    # PDF parts are accepted and sent as their extracted text (not "pdf" in
+    # capabilities, so llm.supports("pdf", ...) still reports no native PDF
+    # input and the autoraters keep their own text-based requests).
+    pdf_text_fallback = True
     default_parser = staticmethod(parse_openai_json_results)
 
     def generate(self, request: LLMRequest, model: str) -> Dict[str, Any]:

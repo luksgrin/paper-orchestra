@@ -116,6 +116,39 @@ python paper_writing_cli.py \
 *   `--restart`: Start over in an existing `--output_dir`, discarding its recorded progress and cached model calls.
 *   `--restart-from <stage>`: Rerun from one stage on with fresh model calls, keeping the earlier stages. Stages, in order: `outline`, `literature`, `plotting`, `section_writing`, `refinement`, `compile`.
 
+### Choosing models: `paper-orchestra.toml`
+Which model does which job is your decision: it is your plan and budget that pays for every call. The pipeline reads the mapping from roles to models from `paper-orchestra.toml` (or the file given with `--config PATH`). Without a file, the built-in defaults are the Gemini models the pipeline has always used.
+
+Create a commented starter file with suggestions for your backend, then adapt it:
+```bash
+uv run paper-orchestra init --backend claude-code   # or gemini, openai, codex, opencode
+```
+`init` writes `./paper-orchestra.toml` (`--output PATH` to choose another place) and never overwrites an existing file unless you pass `--force`. The suggestions are only a starting point; the `openai` file leaves the models empty for you to fill in.
+
+```toml
+backend = "claude-code"     # backend for every role, unless a role names its own
+max_concurrency = 2         # optional cap on simultaneous model calls
+
+[models]
+writer = "opus"             # outline, Introduction/Related Work, all other sections
+reflection = "opus"         # refinement loop and its simulated reviewers
+plotting = "sonnet"         # figure planning, plot code, critique, captions
+fast = { backend = "gemini", model = "gemini-3-flash-preview" }  # literature discovery (web search), citation titles
+judge = "opus"              # the autoraters (evaluation tools, not the pipeline)
+
+[image]                     # optional: absent = no image generation
+backend = "gemini"
+model = "gemini-3-pro-image-preview"
+
+[plotting]
+reference_dir = "../PaperBanana"   # optional few-shot reference data for figures
+```
+
+- A model of `"default"` (or `""`) lets an agent-CLI backend use its own default model; the `gemini` and `openai` backends need an explicit name.
+- Command-line flags win over the file: `--writer_model_name`, `--reflection_model_name`, `--plotting_model_name`, `--fast_model_name`, `--image_model_name` (turns image generation on) and `--backend` (applies to every role; `[image]` keeps its own backend).
+- Image generation is opt-in. Without an `[image]` section, plots are still drawn from code, but figures planned as diagrams are skipped with a warning and the paper is written without them. With no config file at all and a Gemini (or unspecified) backend, image generation stays on with the Gemini image model, as before.
+- The resolved models are printed at start and recorded in `run_state.json`. Changing a role's model or backend reruns the stages that use it when you resume; a resumed run without a config file keeps the configuration it started with.
+
 ### Resuming a run
 A run records its progress in `<output_dir>/run_state.json` and caches every model call in `<output_dir>/.llm_cache/`. Re-running the same command with the same `--output_dir` resumes it: finished stages whose inputs are unchanged are skipped, and the interrupted stage replays its completed model calls from the cache instead of calling the model again. A stage is rerun (with every stage after it) when its inputs change: the raw materials, the template, a model name, the backend, or the agent and prompt code it uses. A resumed run keeps its original `--research_cutoff` unless you pass one.
 

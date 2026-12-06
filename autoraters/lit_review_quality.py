@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from pydantic import BaseModel, Field
 
+from utils.config import model_for
 from utils import llm
 from utils.llm import LLMRequest, Part
 from utils.pdf_utils import load_paper
@@ -58,9 +59,10 @@ FILE_LOCK = threading.Lock()
 
 def rate_single_paper(
     paper_pdf_path: str,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
     avg_citation_count: int = 58,
 ):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     try:
         with open(paper_pdf_path, "rb") as f:
             pdf_bytes = f.read()
@@ -143,8 +145,9 @@ def perform_batch_rating(
     output_json_path: str,
     max_workers: int = 10,
     avg_citation_count: int = 58,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     if os.path.exists(output_json_path):
         with open(output_json_path, "r") as f:
             try:
@@ -210,8 +213,9 @@ def perform_batch_rating_folder(
     root_folder: str,
     paper_rel_path="latex_writeup/final_paper.pdf",
     avg_citation_count: int = 58,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     assert os.path.exists(root_folder), "Please provide a valid folder!"
 
     all_lit_ratings_save_path = os.path.join(
@@ -338,8 +342,9 @@ def print_literature_review_stats(file_path):
 def perform_batch_rating_json(
     paper_info_json_path: str,
     avg_citation_count: int = 58,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     with open(paper_info_json_path, "r") as f:
         paper_infos = json.load(f)
         print(f"Loaded {len(paper_infos)} papers from {paper_info_json_path}")

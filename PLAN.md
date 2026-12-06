@@ -20,7 +20,8 @@ uvx --from . paper-orchestra \
 - **Stay in Python.** No Rust rewrite; the pipeline needs Python (matplotlib `exec`) and TeX at runtime regardless.
 - **Use uv for packaging and running.** `pyproject.toml` + `uv.lock`, optional extras, a console entry point.
 - **Adapter, not inversion.** The Python pipeline stays the orchestrator; the agent CLI is one more backend behind a provider interface.
-- **Figures are code-rendered unless an image key is explicitly configured.** Image generation runs only when the user sets an image-generation key at setup.
+- **Figures are code-rendered unless image generation is explicitly configured.** Image generation runs only when `paper-orchestra.toml` has an `[image]` section (or `--image_model_name` is given). The one exception keeps existing Gemini users working: with no config file and a Gemini (or heuristic) backend, the old Gemini image model stays on.
+- **The user chooses the models.** Which model does which job is the user's decision (their plan, their budget); the project only ships suggestions via `paper-orchestra init`.
 - **Runs must be resumable.** An interrupted run continues from its intermediate files instead of starting over.
 - **Prompts get revised for current models.** One backend-neutral prompt set, checked against the models people use today, not only Gemini 3.1 Pro.
 - **Model-written plotting code runs in a subprocess** confined to a scratch directory.
@@ -75,13 +76,14 @@ class Backend(Protocol):
 - The return value keeps today's `{"raw_response", "parsed_response"}` shape so agent code changes stay mechanical.
 - Retry with backoff moves out of `gemini_utils`/`openai_utils` into one shared wrapper.
 - A registry resolves the backend from `--backend` (or `PAPER_ORCHESTRA_BACKEND`), falling back to today's model-name heuristic so existing commands behave the same.
+- **Model configuration** (`utils/config.py`). `paper-orchestra.toml` (`--config PATH`, else `./paper-orchestra.toml`, else built-in Gemini defaults) maps roles to models, each optionally with its own backend: `writer` (outline, literature writing, section writing), `reflection` (refinement and its reviewers), `plotting` (figure agents), `fast` (literature discovery with web search, citation-title extraction), `judge` (autoraters), plus `[image]`, `max_concurrency` and `[plotting] reference_dir`. Precedence: flags > file > defaults; for a role's backend, `--backend` > the role's backend > the file's `backend` > `PAPER_ORCHESTRA_BACKEND` > heuristic. Each role resolves to a `ModelSpec` (a model-name string carrying its backend) that the pipeline passes down, so no call site names a model; code that is not handed one reads the active configuration, published to the environment for worker processes. A model of `"default"` means the backend's own default (agent CLIs only). `paper-orchestra init --backend NAME` writes a commented starter file.
 
 ### 2. Backends
 
 | Backend | Transport | Files | Web search |
 |---|---|---|---|
 | `gemini` | existing SDK code, moved | inline bytes | Google Search grounding |
-| `openai` | existing SDK code, moved | base64 images; PDFs as extracted text (as today) | not supported (as today) |
+| `openai` | existing SDK code, moved | base64 images; PDF parts sent as delimited extracted text (so refinement runs on it) | not supported (as today) |
 | `claude-code` | `claude -p`, one fresh session per call | read by path from a per-call temp dir | agent's own web search tool |
 | `codex` | `codex exec` | same | agent's own web search tool |
 | `opencode` | `opencode run` | same | depends on configured provider |
@@ -108,7 +110,7 @@ Each agent swaps `types.Part` construction and `call_gemini_*` for `LLMRequest` 
 
 ### 4. Plotting without image generation
 
-- Add an explicit setting: `--image_backend` / `IMAGE_GEN_API_KEY`-style opt-in. Absent means no image generation.
+- Explicit opt-in: the `[image]` section of `paper-orchestra.toml` (or `--image_model_name`). Absent means no image generation; until the code path below exists, figures planned as diagrams are then skipped with a warning (done).
 - When absent, `generate_figure_visuals` sends diagrams down a code path as well: the model writes matplotlib code for the diagram (boxes, arrows, labels), executed by the existing `execute_plot_code_worker`.
 - The diagram prompt needs a code-oriented variant; the critic loop is unchanged because it only looks at the rendered image.
 - The few-shot retrieval and styling steps stay as they are.

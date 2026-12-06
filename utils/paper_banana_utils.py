@@ -22,10 +22,24 @@ import json_repair
 from typing import Dict, Any, List, Tuple
 
 from utils import llm
+from utils.config import active_config, model_for
 from utils.llm import LLMRequest, Part, identity_parse
 
 cur_dir = os.path.dirname(os.path.realpath(__file__))
+# Default location of the PaperBanana reference data, used when
+# paper-orchestra.toml sets no [plotting] reference_dir. A missing directory
+# just means no few-shot examples.
 PB_DIR = os.path.join(cur_dir, "../../PaperBanana")
+
+
+def _reference_dir(reference_dir: str = None) -> str:
+    return reference_dir or active_config().reference_dir or PB_DIR
+
+
+def _plotting_model(model_name):
+    # None: the "plotting" role of paper-orchestra.toml (or the default).
+    return model_for("plotting", model_name)
+
 
 # ==========================================
 # PROMPTS
@@ -327,11 +341,13 @@ def retrieve_few_shot_examples(
     task_name: str,
     raw_content: str,
     description: str,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
+    reference_dir: str = None,
 ) -> List[Dict]:
     """
     Retrieves Top-10 relevant examples from PaperBanana reference dataset.
     """
+    model_name = _plotting_model(model_name)
     if task_name == "plot":
         system_prompt = PLOT_RETRIEVER_AGENT_SYSTEM_PROMPT
         target_labels = ["Visual Intent", "Raw Data"]
@@ -347,7 +363,9 @@ def retrieve_few_shot_examples(
         output_key = "top10_diagrams"
         limit = 200
 
-    ref_file = os.path.join(PB_DIR, f"data/PaperBananaBench/{task_name}/ref.json")
+    ref_file = os.path.join(
+        _reference_dir(reference_dir), f"data/PaperBananaBench/{task_name}/ref.json"
+    )
     if not os.path.exists(ref_file):
         print(f"Warn: {ref_file} not found. Proceeding without few-shot.")
         return []
@@ -395,7 +413,7 @@ def generate_figure_caption(
     description: str,
     figure_desc: str,
     base64_image: str = None,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ) -> str:
     """
     Generates a caption for the figure based on its final description and context.
@@ -404,6 +422,7 @@ def generate_figure_caption(
     - The caption should NOT contain "Figure X:" prefix, as the latex template will add it automatically.
     - The caption should NOT contain any markdown formatting, it should be a plain text.
     """
+    model_name = _plotting_model(model_name)
     prompt = f"""
     ## INPUT DATA
     -   Task Type: {task_name}
@@ -449,11 +468,13 @@ def predict_figure_content(
     raw_content: str,
     description: str,
     examples: List[Dict],
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
+    reference_dir: str = None,
 ) -> str:
     """
     Predicts the detailed figure description using LLM and few-shot examples.
     """
+    model_name = _plotting_model(model_name)
     if task_name == "plot":
         system_prompt = PLOT_PLANNER_AGENT_SYSTEM_PROMPT
         content_label = "Plot Raw Data"
@@ -479,7 +500,9 @@ def predict_figure_content(
 
         # Reference image, always declared as JPEG (as before).
         image_path = os.path.join(
-            PB_DIR, f"data/PaperBananaBench/{task_name}", item["path_to_gt_image"]
+            _reference_dir(reference_dir),
+            f"data/PaperBananaBench/{task_name}",
+            item["path_to_gt_image"],
         )
         if os.path.exists(image_path):
             parts.append(Part.image(image_path, mime_type="image/jpeg"))
@@ -508,11 +531,13 @@ def style_figure_content(
     raw_content: str,
     description: str,
     figure_desc: str,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
+    reference_dir: str = None,
 ) -> str:
     """
     Refines the basic figure description into a professionally styled description.
     """
+    model_name = _plotting_model(model_name)
     if task_name == "plot":
         system_prompt = PLOT_STYLIST_AGENT_SYSTEM_PROMPT
         context_labels = ["Raw Data", "Visual Intent of the Desired Plot"]
@@ -521,7 +546,8 @@ def style_figure_content(
         context_labels = ["Methodology Section", "Diagram Caption"]
 
     style_guide_path = os.path.join(
-        PB_DIR, f"style_guides/neurips2025_{task_name}_style_guide.md"
+        _reference_dir(reference_dir),
+        f"style_guides/neurips2025_{task_name}_style_guide.md",
     )
     style_guide = ""
     if os.path.exists(style_guide_path):
@@ -551,11 +577,12 @@ def critique_and_revise_figure(
     figure_desc: str,
     base64_image: str,
     round_idx: int,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ) -> Tuple[str, str]:
     """
     Critiques the generated figure and provides revised descriptions.
     """
+    model_name = _plotting_model(model_name)
     if task_name == "plot":
         system_prompt = PLOT_CRITIC_AGENT_SYSTEM_PROMPT
         critique_target = "Target Plot for Critique:"
@@ -613,13 +640,14 @@ def critique_and_revise_figure(
 def generate_figure_visuals(
     task_name: str,
     figure_description: str,
-    model_name: str = "gemini-3.1-pro-preview",
-    image_model_name: str = "gemini-3-pro-image-preview",
+    model_name: str = None,
+    image_model_name=None,
     aspect_ratio: str = "16:9",
 ) -> str:
     """
     Generates the figure based on the task type.
     """
+    model_name = _plotting_model(model_name)
     if task_name == "plot":
         prompt_text = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Only provide the code without any explanations. Code:"
         response_dict = llm.generate(
@@ -636,6 +664,19 @@ def generate_figure_visuals(
         base64_img = execute_plot_code_worker(code_text)
         return base64_img
     else:
+        # Image generation is opt-in: None means "as configured", False
+        # means off. Off, a diagram cannot be drawn (until code-rendered
+        # diagrams exist), so None is returned like a failed generation.
+        if image_model_name is None:
+            spec = active_config().image_spec()
+            image_model_name = spec if spec is not None else False
+        if image_model_name is False:
+            print(
+                "Warning: image generation is not configured, so the diagram "
+                "cannot be rendered."
+            )
+            return None
+
         # Prompt for diagram image generation
         prompt_text = f"Render an image based on the following detailed description: {figure_description}\n Note that do not include figure titles in the image. Diagram: "
 

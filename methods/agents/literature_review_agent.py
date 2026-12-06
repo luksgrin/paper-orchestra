@@ -24,11 +24,10 @@ from pydantic import BaseModel
 from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
 )
+from utils.config import model_for
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_latex_results
 from utils.scholar_utils import s2_title_search
-
-DISCOVERY_MODEL_NAME = "gemini-3-flash-preview"
 
 
 class CandidatePaper(BaseModel):
@@ -71,13 +70,16 @@ class HybridLiteratureAgent:
         latex_template_path: str,
         conference_guidelines_path: str,
         output_dir: str,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = None,
         max_workers: int = 5,
+        discovery_model_name: str = None,
     ):
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
 
-        self.model_name = model_name
+        self.model_name = model_for("writer", model_name)
+        # Candidate discovery (web search): the "fast" role.
+        self.discovery_model_name = model_for("fast", discovery_model_name)
         self.max_workers = max_workers
         self.context_paths = {
             "idea.md": idea_path,
@@ -474,15 +476,15 @@ class HybridLiteratureAgent:
             {DiscoveryResult.model_json_schema()}
             """
 
-        # Discovery always used gemini-3-flash-preview with Google Search,
-        # whatever the writer model; web_search=True maps to that tool.
+        # Discovery uses the "fast" role (by default the Gemini flash model
+        # with Google Search), whatever the writer model.
         response_dict = llm.generate(
             LLMRequest(
                 parts=[Part.text_part(prompt)],
                 web_search=True,
                 temperature=0.1 if task.get("search_type") == "targeted" else 0.4,
             ),
-            model=DISCOVERY_MODEL_NAME,
+            model=self.discovery_model_name,
         )
 
         if response_dict["parsed_response"]:

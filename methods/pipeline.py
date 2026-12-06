@@ -66,14 +66,11 @@ import shutil
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Callable, Dict, List, Optional
 
 from methods.agents.content_refinement_agent import ContentRefinementAgent
-from methods.agents.literature_review_agent import (
-    DISCOVERY_MODEL_NAME,
-    HybridLiteratureAgent,
-)
+from methods.agents.literature_review_agent import HybridLiteratureAgent
 from methods.agents.outline_agent import OutlineAgent
 from methods.agents.plotting_agent import PlottingAgent
 from methods.agents.section_writing_agent import SectionWritingAgent
@@ -88,6 +85,7 @@ from methods.run_state import (  # noqa: F401  (re-exported for callers)
     reset_run,
 )
 from utils import llm
+from utils.config import OrchestraConfig, active_config
 
 MAX_STAGE_ATTEMPTS = 3
 _SDE_OWNER_VAR = "_PAPER_ORCHESTRA_SET_SOURCE_DATE_EPOCH"
@@ -132,14 +130,52 @@ class PaperConfig:
     latex_template_dir: str
     idea_filename: str = "idea_dense.md"
     experimental_log_filename: str = "experimental_log.md"
-    writer_model_name: str = "gemini-3.1-pro-preview"
-    reflection_model_name: str = "gemini-3.1-pro-preview"
+    # Models: None takes the role from the active configuration
+    # (paper-orchestra.toml or the built-in defaults); see resolve_models.
+    writer_model_name: Optional[str] = None
+    reflection_model_name: Optional[str] = None
     research_cutoff: str = "2024-11"
     use_plotting: bool = False
-    plotting_model_name: str = "gemini-3.1-pro-preview"
-    image_model_name: str = "gemini-3-pro-image-preview"
+    plotting_model_name: Optional[str] = None
+    # None: as configured; False: image generation off.
+    image_model_name: Any = None
     plotting_max_critic_rounds: int = 3
     max_reflections: int = 3
+    fast_model_name: Optional[str] = None
+    reference_dir: Optional[str] = None
+
+
+def resolve_models(config: "PaperConfig", llm_config: OrchestraConfig) -> "PaperConfig":
+    """Fills unset models from the configuration.
+
+    A model passed as a plain name keeps the configured backend of its role
+    (a --*_model_name flag changes the model, not the backend); a ModelSpec
+    keeps its own. The image model ends up a ModelSpec or False (off).
+    """
+
+    def pick(role, value):
+        configured = llm_config.role(role)
+        if value is None:
+            return configured
+        if getattr(value, "backend", None) is not None:
+            return value
+        return llm.ModelSpec(str(value), configured.backend)
+
+    image = config.image_model_name
+    if image is None:
+        image = llm_config.image_spec()
+    elif image is not False and getattr(image, "backend", None) is None:
+        configured = llm_config.image_spec()
+        image = llm.ModelSpec(str(image), configured.backend if configured else None)
+    return replace(
+        config,
+        writer_model_name=pick("writer", config.writer_model_name),
+        reflection_model_name=pick("reflection", config.reflection_model_name),
+        plotting_model_name=pick("plotting", config.plotting_model_name),
+        fast_model_name=pick("fast", config.fast_model_name),
+        image_model_name=image if image is not None else False,
+        reference_dir=config.reference_dir or llm_config.reference_dir,
+    )
 
 
 # --- hashing ---------------------------------------------------------------
@@ -209,8 +245,10 @@ class PaperPipeline:
         )
 
     @staticmethod
-    def _backend(model: str) -> str:
-        return llm.resolve_backend_name(model)
+    def _backend(model) -> Optional[str]:
+        if model is False or model is None:
+            return None
+        return llm.resolve_backend_name(str(model), getattr(model, "backend", None))
 
     # -- stage definitions ----------------------------------------------------
 
@@ -248,8 +286,8 @@ class PaperPipeline:
                     "guidelines": self.guidelines,
                     "model": c.writer_model_name,
                     "backend": self._backend(c.writer_model_name),
-                    "discovery_model": DISCOVERY_MODEL_NAME,
-                    "discovery_backend": self._backend(DISCOVERY_MODEL_NAME),
+                    "discovery_model": c.fast_model_name,
+                    "discovery_backend": self._backend(c.fast_model_name),
                     "research_cutoff": c.research_cutoff,
                 },
                 path_inputs=[
@@ -275,8 +313,13 @@ class PaperPipeline:
                         "raw_materials": self.materials_dir,
                         "model": c.plotting_model_name,
                         "backend": self._backend(c.plotting_model_name),
-                        "image_model": c.image_model_name,
+                        "image_model": (
+                            str(c.image_model_name)
+                            if c.image_model_name is not False
+                            else None
+                        ),
                         "image_backend": self._backend(c.image_model_name),
+                        "reference_dir": c.reference_dir,
                         "max_critic_rounds": c.plotting_max_critic_rounds,
                     },
                     path_inputs=["outline", "raw_materials"],
@@ -378,6 +421,7 @@ class PaperPipeline:
             output_dir=self.lit_dir,
             model_name=c.writer_model_name,
             max_workers=3,
+            discovery_model_name=c.fast_model_name,
         ).run(outline_path=self.outline_v0, cutoff_date=c.research_cutoff)
         shutil.copy(osp.join(self.lit_dir, "outline_v1.json"), self.outline_path)
         print("[DEBUG] Finished run_literature_agent")
@@ -389,6 +433,7 @@ class PaperPipeline:
             model_name=c.plotting_model_name,
             image_model_name=c.image_model_name,
             max_critic_rounds=c.plotting_max_critic_rounds,
+            reference_dir=c.reference_dir,
         ).run(
             outline_json_path=self.outline_v0,
             raw_materials_dir=self.materials_dir,
@@ -615,6 +660,9 @@ def run_paper(config: PaperConfig) -> bool:
     """
     llm.reset_usage_limit()
     llm.cache.start_session()
+    llm_config = active_config()
+    llm.set_max_concurrency(llm_config.max_concurrency)
+    config = resolve_models(config, llm_config)
     state = _prepare_run_dir(config.base_dir)
     # Respect a SOURCE_DATE_EPOCH the user set; otherwise use this run's.
     if os.environ.get(_SDE_OWNER_VAR) == "1" or "SOURCE_DATE_EPOCH" not in os.environ:
@@ -624,7 +672,21 @@ def run_paper(config: PaperConfig) -> bool:
 
     pipeline = PaperPipeline(config)
     names = stages_for(config.use_plotting)
-    state.data["config"] = asdict(config)
+    state.data["config"] = _config_record(config)
+    # The configuration the run used (paper-orchestra.toml after flags), so
+    # the CLI can resume with it, and what each role resolved to.
+    state.data["llm_config"] = llm_config.to_dict()
+    state.data["models"] = {
+        role: {"model": str(spec), "backend": PaperPipeline._backend(spec)}
+        for role, spec in [
+            ("writer", config.writer_model_name),
+            ("reflection", config.reflection_model_name),
+            ("plotting", config.plotting_model_name),
+            ("fast", config.fast_model_name),
+            ("image", config.image_model_name or None),
+        ]
+        if spec is not None
+    }
     # Drop records of stages this configuration does not have (e.g. plotting
     # from an earlier run with plotting enabled).
     state.data["stages"] = {
@@ -694,3 +756,11 @@ def _write_time_breakdown(base_dir: str, state: RunState, order, run_start) -> N
     time_log["Total_Time_Span"] = time.time() - run_start
     with open(osp.join(base_dir, "time_breakdown.json"), "w") as f:
         json.dump(time_log, f, indent=4)
+
+
+def _config_record(config: PaperConfig) -> dict:
+    record = asdict(config)
+    for key, value in record.items():
+        if isinstance(value, llm.ModelSpec):
+            record[key] = str(value)
+    return record

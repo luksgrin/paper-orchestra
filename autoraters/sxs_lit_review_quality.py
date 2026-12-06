@@ -17,6 +17,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from utils.config import model_for
 from utils.pdf_utils import load_paper
 from utils import llm
 from utils.llm import LLMRequest, Part
@@ -26,9 +27,8 @@ from autoraters.prompts.sxs_quality_prompts import sxs_lit_review_quality_system
 FILE_LOCK = threading.Lock()
 
 
-def rate_sxs_lit_review(
-    paper1_text: str, paper2_text: str, model_name: str = "gemini-3.1-pro-preview"
-):
+def rate_sxs_lit_review(paper1_text: str, paper2_text: str, model_name: str = None):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     max_retries = 5
     cur_try = 0
     succeed = False
@@ -184,8 +184,9 @@ def perform_sxs_lit_review_batch(
     exp1_name: str,
     exp2_name: str,
     output_folder: str = "./logs/sxs_lit_review_quality",
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     print(f"Starting Enhanced SxS Lit Review batch execution...", flush=True)
     print(f"Project 1: {project_folder_1} ({rel_path_1})", flush=True)
     print(f"Project 2: {project_folder_2} ({rel_path_2})", flush=True)
