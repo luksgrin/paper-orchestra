@@ -22,6 +22,7 @@ import stat
 import sys
 import threading
 import time
+from unittest import mock
 
 import pytest
 
@@ -57,15 +58,14 @@ PNG_BYTES = open(FIGURE_PNG, "rb").read()
 @pytest.fixture(autouse=True)
 def _agent_env(monkeypatch):
     for var in (
-        agent_cli.CONCURRENCY_ENV_VAR,
         agent_cli.TIMEOUT_ENV_VAR,
         agent_cli.KEEP_WORKDIR_ENV_VAR,
         agent_cli.MAX_ATTEMPTS_ENV_VAR,
     ):
         monkeypatch.delenv(var, raising=False)
-    agent_cli.reset_call_slots()
+    llm.set_max_concurrency(None)
     yield
-    agent_cli.reset_call_slots()
+    llm.set_max_concurrency(None)
 
 
 @pytest.fixture
@@ -361,6 +361,24 @@ def test_timeout_is_retried_then_raised(bindir, monkeypatch):
     assert [r.timeout for r in runner.runs] == [7.0, 7.0]
 
 
+def test_timeout_is_retried_only_once(bindir, sleeps):
+    timed_out = ProcessResult(-9, "", "", timed_out=True)
+    backend, runner = make(
+        ClaudeCodeBackend, bindir, [timed_out] * 5 + [claude_result("late")]
+    )
+    with pytest.raises(AgentCLIError, match="timed out"):
+        backend.generate(ident(max_retries=5), "default")
+    assert len(runner.runs) == 2
+
+
+def test_timeout_then_success(bindir, sleeps):
+    timed_out = ProcessResult(-9, "", "", timed_out=True)
+    backend, runner = make(
+        ClaudeCodeBackend, bindir, [timed_out, claude_result("done")]
+    )
+    assert backend.generate(ident(), "default")["raw_response"] == "done"
+
+
 def test_run_process_kills_process_group_on_timeout(tmp_path):
     marker = tmp_path / "child_survived"
     grandchild = tmp_path / "grandchild.py"
@@ -526,6 +544,10 @@ def test_foreign_model_names_fail_fast(bindir, cls, model):
     "cls, model, flag",
     [
         (ClaudeCodeBackend, "sonnet", "sonnet"),
+        (ClaudeCodeBackend, "opus", "opus"),
+        (ClaudeCodeBackend, "haiku", "haiku"),
+        (ClaudeCodeBackend, "fable", "fable"),
+        (ClaudeCodeBackend, "claude-sonnet-5-5", "claude-sonnet-5-5"),
         (ClaudeCodeBackend, "claude-opus-5-5", "claude-opus-5-5"),
         (ClaudeCodeBackend, "", None),
         (ClaudeCodeBackend, "default", None),
@@ -581,16 +603,17 @@ def test_generate_through_registry_and_cache(bindir, monkeypatch, tmp_path):
 # --- concurrency ------------------------------------------------------------------------------
 
 
-def _parallel_calls(backend, n):
+def _parallel_generate(calls):
+    """Runs (backend name, model) calls through llm.generate in threads."""
     errors = []
 
-    def call():
+    def call(name):
         try:
-            backend.generate(ident(), "default")
+            llm.generate(ident(), "default", backend=name)
         except Exception as e:  # pragma: no cover - surfaced below
             errors.append(e)
 
-    threads = [threading.Thread(target=call) for _ in range(n)]
+    threads = [threading.Thread(target=call, args=(name,)) for name in calls]
     for t in threads:
         t.start()
     for t in threads:
@@ -598,38 +621,89 @@ def _parallel_calls(backend, n):
     assert not errors
 
 
-@pytest.mark.parametrize("env_value, expected", [(None, 2), ("3", 3), ("1", 1)])
-def test_concurrency_cap(bindir, monkeypatch, env_value, expected):
-    if env_value is not None:
-        monkeypatch.setenv(agent_cli.CONCURRENCY_ENV_VAR, env_value)
-    runner = FakeRunner(lambda run: claude_result("ok"), delay=0.15)
-    backend = ClaudeCodeBackend(runner=runner, binary=str(bindir / "claude"))
-    _parallel_calls(backend, 6)
-    assert runner.max_active == expected
+@pytest.fixture
+def registered(bindir):
+    """Registers fake-runner backends under their real names; restores after."""
+    from utils.llm import registry
+
+    def install(runner):
+        for cls in (ClaudeCodeBackend, OpenCodeBackend):
+            backend = cls(runner=runner, binary=str(bindir / cls.binary_name))
+            llm.register_backend(cls.name, backend)
+
+    yield install
+    registry.register_backend("claude-code", registry._claude_code_factory)
+    registry.register_backend("opencode", registry._opencode_factory)
 
 
-def test_concurrency_cap_is_shared_by_all_agent_backends(bindir):
-    def answer(run):
-        return claude_result("ok") if "claude" in run.argv[0] else opencode_text("ok")
+def test_agent_backends_declare_their_concurrency_cap():
+    for cls in (ClaudeCodeBackend, OpenCodeBackend, CodexBackend):
+        assert cls.default_max_concurrency == 2
+        assert cls.requires_model is False
 
-    runner = FakeRunner(answer, delay=0.15)
-    claude = ClaudeCodeBackend(runner=runner, binary=str(bindir / "claude"))
-    opencode = OpenCodeBackend(runner=runner, binary=str(bindir / "opencode"))
-    threads = [
-        threading.Thread(target=b.generate, args=(ident(), "default"))
-        for b in (claude, opencode, claude, opencode, claude)
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+
+def test_default_cap_is_two_per_agent_backend(registered):
+    runner = FakeRunner(lambda run: claude_result("ok"), delay=0.2)
+    registered(runner)
+    _parallel_generate(["claude-code"] * 6)
     assert runner.max_active == 2
 
 
-def test_bad_concurrency_value(monkeypatch):
-    monkeypatch.setenv(agent_cli.CONCURRENCY_ENV_VAR, "0")
-    with pytest.raises(ValueError, match="at least 1"):
-        agent_cli.call_slot()
+def test_each_agent_backend_has_its_own_cap(registered):
+    def answer(run):
+        if run.argv[1:3] == ["session", "delete"]:
+            return ""
+        return claude_result("ok") if "claude" in run.argv[0] else opencode_text("ok")
+
+    runner = FakeRunner(answer, delay=0.3)
+    registered(runner)
+    with mock.patch.dict(os.environ, {"PAPER_ORCHESTRA_OPENCODE_DELETE_SESSIONS": "0"}):
+        _parallel_generate(["claude-code", "opencode"] * 3)
+    assert runner.max_active == 4
+
+
+@pytest.mark.parametrize("limit", [1, 3])
+def test_config_max_concurrency_replaces_the_backend_cap(registered, limit):
+    runner = FakeRunner(lambda run: claude_result("ok"), delay=0.2)
+    registered(runner)
+    llm.set_max_concurrency(limit)
+    _parallel_generate(["claude-code"] * 6)
+    assert runner.max_active == limit
+
+
+# --- fatal errors stop the run ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["not_logged_in", "unknown_model", "foreign_model", "missing_binary"],
+)
+def test_fatal_errors_stop_later_calls(registered, bindir, monkeypatch, case):
+    runs = {
+        "not_logged_in": ProcessResult(
+            1, fixture_text("claude_not_logged_in.jsonl"), ""
+        ),
+        "unknown_model": ProcessResult(
+            1, fixture_text("claude_unknown_model.jsonl"), ""
+        ),
+    }
+    runner = FakeRunner(lambda run: runs.get(case, claude_result("ok")))
+    registered(runner)
+    model = {"foreign_model": "gemini-3.1-pro-preview", "unknown_model": "nosuch"}.get(
+        case, "default"
+    )
+    if case == "missing_binary":
+        backend = ClaudeCodeBackend(runner=runner, binary=str(bindir / "nothing"))
+        llm.register_backend("claude-code", backend)
+        monkeypatch.setenv("PATH", str(bindir / "empty"))
+    with pytest.raises(llm.FatalBackendError):
+        llm.generate(ident(), model, backend="claude-code")
+    assert isinstance(llm.stop_error(), llm.FatalBackendError)
+    assert llm.usage_limit_error() is None
+    calls = len(runner.runs)
+    with pytest.raises(llm.FatalBackendError, match="stopped earlier"):
+        llm.generate(ident(), "default", backend="claude-code")
+    assert len(runner.runs) == calls  # no new CLI run
 
 
 # --- opencode ------------------------------------------------------------------------------------
