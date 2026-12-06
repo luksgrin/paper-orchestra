@@ -33,12 +33,15 @@ Each call runs one fresh, non-interactive agent session:
    (``utils.llm.retry.parse_response``). On a parse failure the backend asks
    once more, sending back the parser's error and the previous answer.
 6. Failures are classified: ``AgentCLIFatalError`` (not logged in, unknown
-   model, missing binary) is raised at once; ``UsageLimitError`` is never
-   retried (``utils.llm.api`` then stops the run); anything else
-   (timeouts, garbage output, transient API errors) is retried by
-   ``utils.llm.retry.call_with_retries``.
-7. A per-process bounded semaphore caps concurrent CLI sessions (default 2,
-   ``PAPER_ORCHESTRA_AGENT_CONCURRENCY``).
+   model, model name of another provider) and ``AgentCLINotFoundError``
+   (CLI missing) are ``FatalBackendError``s and ``UsageLimitError`` is a
+   usage limit; both are ``RunStopError``s, never retried, and stop the run
+   (``utils.llm.api`` makes every later call fail fast). A timeout is
+   retried once. Anything else (garbage output, transient API errors) is
+   retried by ``utils.llm.retry.call_with_retries``.
+7. Concurrency: ``default_max_concurrency = 2`` gives each agent backend its
+   own cap in ``utils.llm.api`` (replaced by the config file's
+   ``max_concurrency`` when that is set).
 
 Process execution goes through ``self.runner`` so tests can replace it with
 a fake that never starts a real CLI.
@@ -52,7 +55,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set
@@ -62,17 +64,19 @@ from utils.llm.retry import call_with_retries, parse_response
 from utils.llm.types import (
     BackendUnavailableError,
     CapabilityError,
+    FatalBackendError,
     ImageRequest,
     LLMRequest,
     Part,
 )
 
-CONCURRENCY_ENV_VAR = "PAPER_ORCHESTRA_AGENT_CONCURRENCY"
 TIMEOUT_ENV_VAR = "PAPER_ORCHESTRA_AGENT_TIMEOUT"
 KEEP_WORKDIR_ENV_VAR = "PAPER_ORCHESTRA_AGENT_KEEP_WORKDIR"
 MAX_ATTEMPTS_ENV_VAR = "PAPER_ORCHESTRA_AGENT_MAX_ATTEMPTS"
 
 DEFAULT_CONCURRENCY = 2
+# A timeout costs a long wait, so it is retried only once.
+MAX_TIMEOUTS = 2
 # A single writer call drafts a whole paper section, or rewrites the whole
 # paper in the refinement loop; that can take many minutes.
 DEFAULT_TIMEOUT_SEC = 1800
@@ -126,7 +130,11 @@ class AgentCLIError(RuntimeError):
     """A CLI call failed in a way that may succeed when retried."""
 
 
-class AgentCLIFatalError(RuntimeError):
+class AgentCLITimeoutError(AgentCLIError):
+    """The CLI ran past the timeout and was killed (retried once)."""
+
+
+class AgentCLIFatalError(FatalBackendError):
     """A CLI call failed in a way retrying cannot fix (raised at once).
 
     Examples: the CLI is not logged in, the model does not exist, the
@@ -134,8 +142,10 @@ class AgentCLIFatalError(RuntimeError):
     """
 
 
-class AgentCLINotFoundError(BackendUnavailableError):
+class AgentCLINotFoundError(BackendUnavailableError, FatalBackendError):
     """The CLI executable is not installed (or not on PATH)."""
+
+    reason = "fatal"
 
 
 # --- process execution -----------------------------------------------------------
@@ -192,51 +202,6 @@ def run_process(
         timed_out=timed_out,
         seconds=time.monotonic() - started,
     )
-
-
-# --- concurrency ------------------------------------------------------------------
-
-_semaphore_lock = threading.Lock()
-_semaphore: Optional[threading.BoundedSemaphore] = None
-_semaphore_size: Optional[int] = None
-
-
-def concurrency_limit() -> int:
-    raw = os.environ.get(CONCURRENCY_ENV_VAR, "").strip()
-    if not raw:
-        return DEFAULT_CONCURRENCY
-    try:
-        value = int(raw)
-    except ValueError:
-        raise ValueError(
-            f"{CONCURRENCY_ENV_VAR} must be an integer, got {raw!r}."
-        ) from None
-    if value < 1:
-        raise ValueError(f"{CONCURRENCY_ENV_VAR} must be at least 1, got {value}.")
-    return value
-
-
-def call_slot() -> threading.BoundedSemaphore:
-    """The process-wide semaphore shared by every agent-CLI backend.
-
-    Sized from ``PAPER_ORCHESTRA_AGENT_CONCURRENCY`` when first used (and
-    re-sized if the variable changed while no call is waiting on it).
-    """
-    global _semaphore, _semaphore_size
-    size = concurrency_limit()
-    with _semaphore_lock:
-        if _semaphore is None or _semaphore_size != size:
-            _semaphore = threading.BoundedSemaphore(size)
-            _semaphore_size = size
-        return _semaphore
-
-
-def reset_call_slots() -> None:
-    """Forgets the semaphore (tests)."""
-    global _semaphore, _semaphore_size
-    with _semaphore_lock:
-        _semaphore = None
-        _semaphore_size = None
 
 
 # --- per-call context ------------------------------------------------------------
@@ -363,6 +328,10 @@ class AgentCLIBackend:
     native_pdf: bool = False
     foreign_model_pattern: Optional[str] = None
     default_parser = staticmethod(parse_gemini_json_results)
+    # Read by utils.llm.api: "" / "default" selects the CLI's own default
+    # model, and each agent backend gets its own concurrency cap.
+    requires_model = False
+    default_max_concurrency = DEFAULT_CONCURRENCY
 
     def __init__(
         self,
@@ -485,7 +454,12 @@ class AgentCLIBackend:
         import pymupdf  # core dependency; imported here to keep import light
 
         stem = os.path.splitext(attachment.name)[0]
-        with pymupdf.open(os.path.join(workdir, attachment.name)) as doc:
+        try:
+            doc = pymupdf.open(os.path.join(workdir, attachment.name))
+        except Exception as e:  # not a PDF pymupdf can read: send the file only
+            print(f"Warning: could not render {attachment.name} for {self.name}: {e}")
+            return
+        with doc:
             attachment.page_count = doc.page_count
             texts = []
             for i, page in enumerate(doc):
@@ -508,7 +482,7 @@ class AgentCLIBackend:
                 f"[Attached image: ./{attachment.name} - look at this image file; "
                 "it is part of the request at this point.]"
             )
-        if self.native_pdf:
+        if self.native_pdf or attachment.text_name is None:
             return (
                 f"[Attached PDF: ./{attachment.name} - read this PDF file; it is "
                 "part of the request at this point.]"
@@ -576,60 +550,59 @@ class AgentCLIBackend:
         repair: Optional[tuple] = None,
     ) -> str:
         """Runs one fresh agent session and returns its final text."""
-        with call_slot():
-            workdir = os.path.realpath(tempfile.mkdtemp(prefix=f"po-{self.name}-"))
-            ctldir = os.path.realpath(tempfile.mkdtemp(prefix=f"po-{self.name}-ctl-"))
-            outcome = None
-            ctx = None
-            try:
-                attachments = self.materialize(request, workdir)
-                ctx = CallContext(
-                    request=request,
-                    model=model,
-                    workdir=workdir,
-                    ctldir=ctldir,
-                    prompt=self.build_prompt(request, attachments, repair),
-                    system=self.build_system(request),
-                    attachments=attachments,
-                    timeout=self.timeout,
+        workdir = os.path.realpath(tempfile.mkdtemp(prefix=f"po-{self.name}-"))
+        ctldir = os.path.realpath(tempfile.mkdtemp(prefix=f"po-{self.name}-ctl-"))
+        outcome = None
+        ctx = None
+        try:
+            attachments = self.materialize(request, workdir)
+            ctx = CallContext(
+                request=request,
+                model=model,
+                workdir=workdir,
+                ctldir=ctldir,
+                prompt=self.build_prompt(request, attachments, repair),
+                system=self.build_system(request),
+                attachments=attachments,
+                timeout=self.timeout,
+            )
+            self.prepare(ctx)
+            invocation = self.build_invocation(ctx, binary)
+            result = self.runner(
+                invocation.argv,
+                cwd=workdir,
+                env=invocation.env,
+                stdin=invocation.stdin,
+                timeout=ctx.timeout,
+            )
+            if result.returncode == 127 and not result.stdout.strip():
+                # The shell convention for "command not found", e.g. a
+                # wrapper script whose real binary is missing.
+                raise AgentCLINotFoundError(
+                    f"The {self.name!r} backend could not start `{binary}` "
+                    f"(exit code 127): {result.stderr.strip()[-300:]}"
                 )
-                self.prepare(ctx)
-                invocation = self.build_invocation(ctx, binary)
-                result = self.runner(
-                    invocation.argv,
-                    cwd=workdir,
-                    env=invocation.env,
-                    stdin=invocation.stdin,
-                    timeout=ctx.timeout,
+            if result.timed_out:
+                raise AgentCLITimeoutError(
+                    f"{self.name} timed out after {ctx.timeout:.0f}s "
+                    f"(set {TIMEOUT_ENV_VAR} to change the limit)."
                 )
-                if result.returncode == 127 and not result.stdout.strip():
-                    # The shell convention for "command not found", e.g. a
-                    # wrapper script whose real binary is missing.
-                    raise AgentCLINotFoundError(
-                        f"The {self.name!r} backend could not start `{binary}` "
-                        f"(exit code 127): {result.stderr.strip()[-300:]}"
-                    )
-                if result.timed_out:
-                    raise AgentCLIError(
-                        f"{self.name} timed out after {ctx.timeout:.0f}s "
-                        f"(set {TIMEOUT_ENV_VAR} to change the limit)."
-                    )
-                outcome = self.parse_output(result, ctx)
-                if outcome.text is None or not outcome.text.strip():
-                    raise AgentCLIError(
-                        f"{self.name} returned no answer text (exit code "
-                        f"{result.returncode}). stderr: {result.stderr.strip()[-500:]}"
-                    )
-                return outcome.text
-            finally:
-                if ctx is not None:
-                    try:
-                        self.after_call(ctx, outcome, binary)
-                    except Exception as e:  # never mask the real result
-                        print(f"Warning: {self.name} cleanup failed: {e}")
-                if os.environ.get(KEEP_WORKDIR_ENV_VAR) != "1":
-                    shutil.rmtree(workdir, ignore_errors=True)
-                    shutil.rmtree(ctldir, ignore_errors=True)
+            outcome = self.parse_output(result, ctx)
+            if outcome.text is None or not outcome.text.strip():
+                raise AgentCLIError(
+                    f"{self.name} returned no answer text (exit code "
+                    f"{result.returncode}). stderr: {result.stderr.strip()[-500:]}"
+                )
+            return outcome.text
+        finally:
+            if ctx is not None:
+                try:
+                    self.after_call(ctx, outcome, binary)
+                except Exception as e:  # never mask the real result
+                    print(f"Warning: {self.name} cleanup failed: {e}")
+            if os.environ.get(KEEP_WORKDIR_ENV_VAR) != "1":
+                shutil.rmtree(workdir, ignore_errors=True)
+                shutil.rmtree(ctldir, ignore_errors=True)
 
     # -- Backend protocol -----------------------------------------------------------------------
 
@@ -655,6 +628,17 @@ class AgentCLIBackend:
                 raw = self.run_once(request, resolved_model, binary, repair=repair)
                 return parse_response(raw, request, self.default_parser)
 
+        timeouts = []
+
+        def is_fatal(error: Exception) -> bool:
+            # RunStopErrors never reach here (call_with_retries re-raises them).
+            if isinstance(error, CapabilityError):
+                return True
+            if isinstance(error, AgentCLITimeoutError):
+                timeouts.append(error)
+                return len(timeouts) >= MAX_TIMEOUTS  # a timeout is retried once
+            return False
+
         max_attempts = max(1, min(request.max_retries, self.max_attempts))
         result = call_with_retries(
             attempt,
@@ -664,10 +648,8 @@ class AgentCLIBackend:
                 f"Warning: {self.name} call (model={model or 'default'}) failed on "
                 f"attempt {i + 1} of {max_attempts}. Error: {str(e)[:1000]}"
             ),
-            is_fatal=lambda e: isinstance(
-                e, (AgentCLIFatalError, AgentCLINotFoundError, CapabilityError)
-            ),
-            fatal_message=f"{self.name}: not retrying (configuration or login problem).",
+            is_fatal=is_fatal,
+            fatal_message=f"{self.name}: not retrying.",
         )
         if result is None:
             return {"raw_response": None, "parsed_response": None}
