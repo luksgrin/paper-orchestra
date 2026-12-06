@@ -20,13 +20,9 @@ import json
 import matplotlib.pyplot as plt
 import json_repair
 from typing import Dict, Any, List, Tuple
-from google.genai import types
 
-from utils.gemini_utils import (
-    call_gemini_with_text_prompt,
-    call_gemini_with_contents,
-    generate_image_with_gemini,
-)
+from utils import llm
+from utils.llm import LLMRequest, Part, identity_parse
 
 cur_dir = os.path.dirname(os.path.realpath(__file__))
 PB_DIR = os.path.join(cur_dir, "../../PaperBanana")
@@ -322,10 +318,6 @@ def execute_plot_code_worker(code_text: str) -> str:
         return None
 
 
-def identity_parse(response: str):
-    return response
-
-
 # ==========================================
 # FULL PIPELINE AGENT STEPS
 # ==========================================
@@ -375,13 +367,13 @@ def retrieve_few_shot_examples(
 
     user_prompt += "Now, based on the Target Input and the Candidate Pool, select the Top 10 most relevant examples."
 
-    response_dict = call_gemini_with_contents(
-        contents=[
-            types.Part.from_text(text=system_prompt),
-            types.Part.from_text(text=user_prompt),
-        ],
-        model_name=model_name,
-        result_parsing_func=identity_parse,
+    # System prompt sent as the leading user part, as before.
+    response_dict = llm.generate(
+        LLMRequest(
+            parts=[Part.text_part(system_prompt), Part.text_part(user_prompt)],
+            parser=identity_parse,
+        ),
+        model=model_name,
     )
 
     raw_response = response_dict["parsed_response"].strip()
@@ -428,32 +420,20 @@ def generate_figure_caption(
     Respond with the plain text caption only.
     """
 
-    generation_configs = {
-        "temperature": 0.5,
-    }
-
+    parts = [Part.text_part(prompt)]
     if base64_image and len(base64_image) > 100:
-        contents = [
-            types.Part.from_text(text=prompt),
-            types.Part.from_bytes(
-                data=base64.b64decode(base64_image), mime_type="image/jpeg"
-            ),
-        ]
-        response_dict = call_gemini_with_contents(
-            contents=contents,
-            model_name=model_name,
-            result_parsing_func=identity_parse,
-            generation_configs=generation_configs,
-            check_parsed_response_not_none=True,
+        parts.append(
+            Part.image(data=base64.b64decode(base64_image), mime_type="image/jpeg")
         )
-    else:
-        response_dict = call_gemini_with_text_prompt(
-            prompt=prompt,
-            model_name=model_name,
-            result_parsing_func=identity_parse,
-            generation_configs=generation_configs,
+    response_dict = llm.generate(
+        LLMRequest(
+            parts=parts,
+            temperature=0.5,
+            parser=identity_parse,
             check_parsed_response_not_none=True,
-        )
+        ),
+        model=model_name,
+    )
 
     res = response_dict.get("parsed_response", "")
     if res.startswith("Caption:"):
@@ -484,7 +464,7 @@ def predict_figure_content(
         visual_intent_label = "Diagram Caption"
 
     user_prompt = ""
-    contents = [types.Part.from_text(text=system_prompt)]
+    parts = [Part.text_part(system_prompt)]
 
     for idx, item in enumerate(examples):
         user_prompt += f"Example {idx+1}:\n"
@@ -495,20 +475,14 @@ def predict_figure_content(
 
         user_prompt += f"{content_label}: {item_content}\n"
         user_prompt += f"{visual_intent_label}: {item.get('visual_intent', item.get('caption', ''))}\nReference {task_name.capitalize()}: "
-        contents.append(types.Part.from_text(text=user_prompt))
+        parts.append(Part.text_part(user_prompt))
 
-        # Resolve related image base64
+        # Reference image, always declared as JPEG (as before).
         image_path = os.path.join(
             PB_DIR, f"data/PaperBananaBench/{task_name}", item["path_to_gt_image"]
         )
         if os.path.exists(image_path):
-            with open(image_path, "rb") as f:
-                ref_image_base64 = base64.b64encode(f.read()).decode("utf-8")
-                contents.append(
-                    types.Part.from_bytes(
-                        data=base64.b64decode(ref_image_base64), mime_type="image/jpeg"
-                    )
-                )
+            parts.append(Part.image(image_path, mime_type="image/jpeg"))
 
         user_prompt = ""
 
@@ -521,12 +495,10 @@ def predict_figure_content(
         user_prompt += " (do not include figure titles)"
     user_prompt += ":"
 
-    contents.append(types.Part.from_text(text=user_prompt))
+    parts.append(Part.text_part(user_prompt))
 
-    response_dict = call_gemini_with_contents(
-        contents=contents,
-        model_name=model_name,
-        result_parsing_func=identity_parse,
+    response_dict = llm.generate(
+        LLMRequest(parts=parts, parser=identity_parse), model=model_name
     )
     return response_dict["parsed_response"].strip()
 
@@ -562,13 +534,12 @@ def style_figure_content(
     user_prompt += f"{context_labels[0]}: {raw_content}\n"
     user_prompt += f"{context_labels[1]}: {description}\nYour Output:"
 
-    response_dict = call_gemini_with_contents(
-        contents=[
-            types.Part.from_text(text=system_prompt),
-            types.Part.from_text(text=user_prompt),
-        ],
-        model_name=model_name,
-        result_parsing_func=identity_parse,
+    response_dict = llm.generate(
+        LLMRequest(
+            parts=[Part.text_part(system_prompt), Part.text_part(user_prompt)],
+            parser=identity_parse,
+        ),
+        model=model_name,
     )
     return response_dict["parsed_response"].strip()
 
@@ -594,31 +565,27 @@ def critique_and_revise_figure(
         critique_target = "Target Diagram for Critique:"
         context_labels = ["Methodology Section", "Figure Caption"]
 
-    contents = [
-        types.Part.from_text(text=system_prompt),
-        types.Part.from_text(text=critique_target),
+    parts = [
+        Part.text_part(system_prompt),
+        Part.text_part(critique_target),
     ]
 
     if base64_image and len(base64_image) > 100:
-        contents.append(
-            types.Part.from_bytes(
-                data=base64.b64decode(base64_image), mime_type="image/jpeg"
-            )
+        parts.append(
+            Part.image(data=base64.b64decode(base64_image), mime_type="image/jpeg")
         )
     else:
-        contents.append(
-            types.Part.from_text(
-                text="\n[SYSTEM NOTICE] The plot image could not be generated based on the current description (likely due to invalid code). Please check the description for errors (e.g., syntax issues, missing data) and provide a revised version."
+        parts.append(
+            Part.text_part(
+                "\n[SYSTEM NOTICE] The plot image could not be generated based on the current description (likely due to invalid code). Please check the description for errors (e.g., syntax issues, missing data) and provide a revised version."
             )
         )
 
     user_prompt = f"\nDetailed Description: {figure_desc}\n{context_labels[0]}: {raw_content}\n{context_labels[1]}: {description}\nYour Output:"
-    contents.append(types.Part.from_text(text=user_prompt))
+    parts.append(Part.text_part(user_prompt))
 
-    response_dict = call_gemini_with_contents(
-        contents=contents,
-        model_name=model_name,
-        result_parsing_func=identity_parse,
+    response_dict = llm.generate(
+        LLMRequest(parts=parts, parser=identity_parse), model=model_name
     )
 
     cleaned_response = (
@@ -655,14 +622,15 @@ def generate_figure_visuals(
     """
     if task_name == "plot":
         prompt_text = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Only provide the code without any explanations. Code:"
-        contents = [
-            types.Part.from_text(text=PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT),
-            types.Part.from_text(text=prompt_text),
-        ]
-        response_dict = call_gemini_with_contents(
-            contents=contents,
-            model_name=model_name,
-            result_parsing_func=identity_parse,
+        response_dict = llm.generate(
+            LLMRequest(
+                parts=[
+                    Part.text_part(PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT),
+                    Part.text_part(prompt_text),
+                ],
+                parser=identity_parse,
+            ),
+            model=model_name,
         )
         code_text = response_dict["parsed_response"]
         base64_img = execute_plot_code_worker(code_text)
@@ -671,11 +639,9 @@ def generate_figure_visuals(
         # Prompt for diagram image generation
         prompt_text = f"Render an image based on the following detailed description: {figure_description}\n Note that do not include figure titles in the image. Diagram: "
 
-        return generate_image_with_gemini(
-            model_name=image_model_name,
-            prompt=prompt_text,
+        return llm.generate_image(
+            prompt_text,
+            model=image_model_name,
             aspect_ratio=aspect_ratio,
-            generation_configs={
-                "system_instruction": DIAGRAM_VISUALIZER_AGENT_SYSTEM_PROMPT
-            },
+            system=DIAGRAM_VISUALIZER_AGENT_SYSTEM_PROMPT,
         )
