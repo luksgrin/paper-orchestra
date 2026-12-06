@@ -57,10 +57,10 @@ class Part:
     def __post_init__(self):
         if self.kind not in ("text", "image", "pdf"):
             raise ValueError(f"Unknown Part kind: {self.kind!r}")
-        if self.kind == "text":
-            if self.text is None:
-                raise ValueError("A text Part needs text.")
-        elif (self.path is None) == (self.data is None):
+        # A text part with text=None is tolerated: call sites pass the result
+        # of load_md_file, which is None for a missing file, and the old code
+        # forwarded that to the SDK unchanged.
+        if self.kind != "text" and (self.path is None) == (self.data is None):
             raise ValueError("A file Part needs exactly one of path or data.")
 
     @classmethod
