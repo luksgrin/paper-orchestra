@@ -31,6 +31,9 @@ frontend = ["streamlit"]
 eval = ["joblib"]       # autoraters/citation_f1.py
 all = ["paper-orchestra[gemini,openai,frontend,eval]"]
 
+[dependency-groups]
+dev = ["pytest"]
+
 [project.scripts]
 paper-orchestra = "paper_writing_cli:main"
 

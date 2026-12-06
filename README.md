@@ -24,7 +24,7 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     ```bash
     git clone https://github.com/luksgrin/paper-orchestra.git
     cd paper-orchestra
-    uv sync --extra gemini --extra openai
+    uv sync --extra gemini
     ```
 
     The core install contains only what the pipeline needs regardless of the LLM provider. Provider SDKs and the other tools are optional extras:
@@ -39,15 +39,13 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
 
     Pass one `--extra` per extra (`uv sync --extra gemini --extra frontend`), or `uv sync --all-extras`.
 
-    > **Note:** the pipeline modules currently import both the Gemini and the OpenAI SDK at startup, so a paper-writing run needs **both** `--extra gemini --extra openai`, even if you only use one provider. With a missing SDK, `paper-orchestra` exits with a message that names the extra to install. `paper-orchestra --help` works without any extra.
-
     **Alternative (conda + pip)**: create an environment with Python 3.11 and install the full pinned dependency set from `requirements.txt` (generated from `uv.lock`, equivalent to the `all` extra).
     ```bash
     conda create -n paper_orchestra python=3.11
     conda activate paper_orchestra
     pip install -r requirements.txt
     ```
-    `pip install -e ".[gemini,openai]"` also works and installs the `paper-orchestra` command into the active environment.
+    `pip install -e ".[gemini]"` also works and installs the `paper-orchestra` command into the active environment.
 
 2.  **Environment Variables**: Create a `.env` file in the root of the project (or in the directory you run `paper-orchestra` from) and add your API keys:
     ```env
@@ -89,7 +87,7 @@ uv run paper-orchestra \
 ### Using uvx (no persistent environment)
 `uvx` builds the package into a cached, throwaway environment and runs it, so it works from any directory. Name the extras in `--from`:
 ```bash
-uvx --from "/path/to/paper-orchestra[gemini,openai]" paper-orchestra \
+uvx --from "/path/to/paper-orchestra[gemini]" paper-orchestra \
   --raw_materials_dir ./raw_materials \
   --latex_template_dir templates/cvpr2025 \
   --use_plotting true
@@ -119,6 +117,7 @@ python paper_writing_cli.py \
 *   `--use_plotting`: Enable the plotting agent workflow to generate figures from code (Default: `False`).
 *   `--writer_model_name`: LLM for writer and literature agents.
 *   `--reflection_model_name`: LLM for reflection agents.
+*   `--backend`: LLM backend for every model call (`gemini` or `openai`). By default it is chosen per model name: names containing `gpt`, `o1` or `o3` go to OpenAI, everything else to Gemini. Can also be set with the `PAPER_ORCHESTRA_BACKEND` environment variable.
 
 ### Interactive Demo
 

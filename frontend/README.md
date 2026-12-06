@@ -7,7 +7,7 @@ This directory contains the Streamlit frontend for Paper Orchestra.
 1. Install the dependencies, including the `frontend` extra (Streamlit) and the LLM SDKs the pipeline needs. From the project root:
    ```bash
    cd paper-orchestra
-   uv sync --extra frontend --extra gemini --extra openai
+   uv sync --extra frontend --extra gemini
    ```
    With conda/pip instead, `pip install -r requirements.txt` already includes Streamlit; activate the environment with `conda activate paper_orchestra`.
 2. Run the Streamlit application from the project root:

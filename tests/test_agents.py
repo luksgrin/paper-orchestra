@@ -498,6 +498,7 @@ def test_sxs_lit_review_quality(fake):
 
 
 def test_citation_priorities(fake, tmp_path):
+    pytest.importorskip("joblib")  # ships with the `eval` extra
     from autoraters.citation_f1 import ReferenceF1V1Evaluator
 
     backend = fake(['{"1": "P0"}'])

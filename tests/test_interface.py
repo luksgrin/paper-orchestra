@@ -171,7 +171,10 @@ import methods.agents.content_refinement_agent, methods.agents.literature_review
 import methods.agents.plotting_agent, methods.paper_writer, methods.paper_writer_with_plotting
 import utils.paper_banana_utils, utils.gemini_utils, utils.openai_utils, utils.llm_backend_utils
 import autoraters.agent_review, autoraters.lit_review_quality, autoraters.sxs_paper_quality
-import autoraters.sxs_lit_review_quality, autoraters.citation_f1
+import autoraters.sxs_lit_review_quality
+import importlib.util
+if importlib.util.find_spec("joblib"):  # ships with the `eval` extra
+    import autoraters.citation_f1
 bad = [m for m in sys.modules if m == "openai" or m.startswith(("openai.", "google.genai"))]
 assert not bad, bad
 print("IMPORTS-OK")
