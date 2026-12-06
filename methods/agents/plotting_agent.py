@@ -18,6 +18,7 @@ import base64
 import concurrent.futures
 
 from utils.common_utils import load_md_file
+from utils.config import active_config, model_for
 from utils.paper_banana_utils import (
     retrieve_few_shot_examples,
     predict_figure_content,
@@ -31,10 +32,20 @@ from utils.paper_banana_utils import (
 def process_single_figure(
     fig_plan,
     raw_materials_dir,
-    model_name="gemini-3.1-pro-preview",
-    image_model_name="gemini-3-pro-image-preview",
+    model_name=None,
+    image_model_name=None,
     max_critic_rounds=3,
+    reference_dir=None,
 ):
+    """Plans, renders, critiques and captions one figure.
+
+    ``model_name`` None means the configured "plotting" role.
+    ``image_model_name`` None means the configured [image] model, False
+    means image generation is off. With it off, a figure planned as a
+    diagram is skipped (returns None) with a warning.
+    """
+    model_name = model_for("plotting", model_name)
+    image_model_name = resolve_image_model(image_model_name)
     print(f"Processing figure: {fig_plan.get('figure_id', 'Unknown')}")
     title = fig_plan.get("title", "")
     plot_type = fig_plan.get("plot_type", "").lower()
@@ -46,6 +57,15 @@ def process_single_figure(
         task_name = "plot" if "chart" in plot_type or "plot" in plot_type else "diagram"
     else:
         task_name = plot_type
+
+    if task_name == "diagram" and image_model_name is False:
+        print(
+            f"WARNING: skipping figure '{fig_plan.get('figure_id', 'Unknown')}' "
+            f"({title!r}): it is planned as a diagram, which needs image "
+            "generation, and no [image] model is configured in "
+            "paper-orchestra.toml. The paper is written without this figure."
+        )
+        return None
 
     # Gather raw material
     raw_content = ""
@@ -80,6 +100,7 @@ def process_single_figure(
         raw_content=raw_content,
         description=visual_intent,
         model_name=model_name,
+        reference_dir=reference_dir,
     )
 
     # 2. Plan/Predict Content
@@ -90,6 +111,7 @@ def process_single_figure(
         description=visual_intent,
         examples=examples,
         model_name=model_name,
+        reference_dir=reference_dir,
     )
 
     # 3. Stylist Refinement
@@ -100,6 +122,7 @@ def process_single_figure(
         description=visual_intent,
         figure_desc=figure_desc,
         model_name=model_name,
+        reference_dir=reference_dir,
     )
 
     # 4. Initial Generation
@@ -201,16 +224,29 @@ def process_single_figure(
     }
 
 
+def resolve_image_model(image_model_name):
+    """None -> the configured image model, or False when image generation is
+    off; anything else is returned as is (False = off)."""
+    if image_model_name is None:
+        spec = active_config().image_spec()
+        return spec if spec is not None else False
+    return image_model_name
+
+
 class PlottingAgent:
     def __init__(
         self,
-        model_name: str = "gemini-3.1-pro-preview",
-        image_model_name: str = "gemini-3-pro-image-preview",
+        model_name: str = None,
+        image_model_name=None,
         max_critic_rounds: int = 3,
+        reference_dir: str = None,
     ):
-        self.model_name = model_name
-        self.image_model_name = image_model_name
+        # None: the configured "plotting" role and [image] model;
+        # image_model_name=False turns image generation off.
+        self.model_name = model_for("plotting", model_name)
+        self.image_model_name = resolve_image_model(image_model_name)
         self.max_critic_rounds = max_critic_rounds
+        self.reference_dir = reference_dir
 
     def run(
         self,
@@ -233,6 +269,7 @@ class PlottingAgent:
                     self.model_name,
                     self.image_model_name,
                     self.max_critic_rounds,
+                    self.reference_dir,
                 ): (idx, plan)
                 for idx, plan in enumerate(plotting_plan)
             }
@@ -247,7 +284,12 @@ class PlottingAgent:
                     traceback.print_exc()
         # Keep the plan's order (not completion order) so downstream prompts
         # are identical on every run and a resumed run replays from the cache.
-        results = [results_by_index[i] for i in sorted(results_by_index)]
+        # Skipped figures (None) are left out.
+        results = [
+            results_by_index[i]
+            for i in sorted(results_by_index)
+            if results_by_index[i] is not None
+        ]
 
         if output_filepath:
             output_dir = os.path.dirname(output_filepath)

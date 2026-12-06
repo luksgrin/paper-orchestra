@@ -33,6 +33,7 @@ import json
 from typing import List, Dict
 
 from methods.prompts.section_writing_agent import section_writing_agent_prompt
+from utils.config import model_for
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_latex_results
 
@@ -50,10 +51,10 @@ class SectionWritingAgent:
         citation_map_path: str,
         figures_info_path: str,
         guidelines_path: str,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = None,
     ):
 
-        self.model_name = model_name
+        self.model_name = model_for("writer", model_name)
         self.system_prompt = section_writing_agent_prompt
 
         self.outline_path = outline_path

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from utils.config import model_for
 from utils.common_utils import load_md_file
 from utils import llm
 from utils.llm import LLMRequest, Part
@@ -21,10 +22,9 @@ from methods.prompts.outline_agent import outline_agent_system_prompt
 
 
 class OutlineAgent:
-    def __init__(
-        self, model_name: str = "gemini-3.1-pro-preview", cutoff_date: str = "2024-10"
-    ):
-        self.model_name = model_name
+    def __init__(self, model_name: str = None, cutoff_date: str = "2024-10"):
+        # None: the "writer" role of paper-orchestra.toml (or the default).
+        self.model_name = model_for("writer", model_name)
         self.cutoff_date = cutoff_date
 
     def run(

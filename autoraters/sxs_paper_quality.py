@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pymupdf  # type: ignore
 
+from utils.config import model_for
 from utils.pdf_utils import load_paper
 from utils import llm
 from utils.llm import LLMRequest, Part
@@ -44,9 +45,8 @@ def get_pdf_page_images_base64(pdf_path, max_pages=None):
     return b64_images
 
 
-def rate_sxs_paper_quality(
-    paper1_path: str, paper2_path: str, model_name: str = "gemini-3.1-pro-preview"
-):
+def rate_sxs_paper_quality(paper1_path: str, paper2_path: str, model_name: str = None):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     max_retries = 5
     cur_try = 0
     succeed = False
@@ -220,8 +220,9 @@ def perform_sxs_paper_quality_batch(
     exp1_name: str,
     exp2_name: str,
     output_folder: str = "./logs/sxs_paper_quality",
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     print(f"Starting Enhanced SxS Paper Quality batch execution...", flush=True)
     print(f"Project 1: {project_folder_1} ({rel_path_1})", flush=True)
     print(f"Project 2: {project_folder_2} ({rel_path_2})", flush=True)

@@ -24,6 +24,7 @@ from tqdm import tqdm
 import concurrent.futures
 from threading import Lock
 
+from utils.config import model_for
 from utils.pdf_utils import get_paper_references_from_pdf, load_paper
 from utils.common_utils import create_log_folder
 from utils.content_parsing_utils import extract_paper_title_from_citation
@@ -77,8 +78,9 @@ class ReferenceF1V1Evaluator:
         self,
         api_key: str = S2_API_KEY,
         log_folder: str = None,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = None,
     ):
+        model_name = model_for("judge", model_name)  # None: the "judge" role
         # Semantic Scholar API endpoint
         self.S2_SEARCH_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
         self.headers = {"X-API-KEY": api_key} if api_key else {}
@@ -370,11 +372,12 @@ def get_citation_f1_metrics(
     generated_pdf: str,
     log_folder=None,
     gt_cache_path: str = None,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
     """
     Computes priority-based citation F1. Caches Ground Truth processing to avoid redundant LLM/API calls.
     """
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     evaluator = ReferenceF1V1Evaluator(log_folder=log_folder, model_name=model_name)
 
     # --- 1. Handle Ground Truth (With Caching) ---
@@ -450,7 +453,7 @@ def generate_gt_citations_batch(
     progress_json_path: str = None,
     max_workers: int = 5,
     evaluator_log_folder: str = None,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
     """
     Given a folder of papers (e.g., cvpr2025), iterates through its subfolders.
@@ -460,6 +463,7 @@ def generate_gt_citations_batch(
     It also updates '{base_folder}/info.json' with 'num_gt_citations_p0' and 'num_gt_citations_p1'.
     It tracks successful processing in an optional `progress_json_path`.
     """
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     if not os.path.exists(base_folder):
         print(f"Error: Base folder '{base_folder}' does not exist.")
         return
@@ -667,8 +671,9 @@ def review_citation_f1_batch(
     output_folder: str = None,
     gen_paper_rel_path: str = "latex_writeup/final_paper.pdf",
     max_workers: int = 5,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ):
+    model_name = model_for("judge", model_name)  # None: the "judge" role
     all_results = {}
     all_results_dump_path = os.path.join(
         project_folder, f"citation_f1_results_{model_name}.json"

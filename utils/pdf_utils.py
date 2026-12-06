@@ -125,10 +125,11 @@ Here is the paper text:
 """
 
 
-def extract_reference_from_pdf_text(
-    paper_text: str, model_name: str = "gemini-3.1-pro-preview"
-) -> str:
+def extract_reference_from_pdf_text(paper_text: str, model_name: str = None) -> str:
     from utils import llm
+    from utils.config import model_for
+
+    model_name = model_for("judge", model_name)
 
     instructions = papaer_text_to_reference_text_prompt_template.format(
         paper_text=paper_text
@@ -144,9 +145,7 @@ def extract_reference_from_pdf_text(
     return response_dict["raw_response"].strip()
 
 
-def get_paper_references_from_pdf(
-    pdf_path: str, model_name: str = "gemini-3.1-pro-preview"
-):
+def get_paper_references_from_pdf(pdf_path: str, model_name: str = None):
     try:
         paper_text = load_paper(pdf_path)
         reference_text = extract_reference_from_pdf_text(

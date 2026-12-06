@@ -373,3 +373,9 @@ def active_config() -> OrchestraConfig:
 def role_model(role: str) -> ModelSpec:
     """The configured model for ``role`` (used where no model is passed)."""
     return active_config().role(role)
+
+
+def model_for(role: str, model=None):
+    """``model`` if one was given (even an empty "backend default" spec),
+    else the configured model for ``role``."""
+    return model if model is not None else role_model(role)
