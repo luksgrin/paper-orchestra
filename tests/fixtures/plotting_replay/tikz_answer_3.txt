@@ -1,0 +1,133 @@
+```latex
+\documentclass[tikz,border=6pt]{standalone}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric,shapes.misc,decorations.pathreplacing}
+\usepackage{amsmath,amssymb}
+\renewcommand{\familydefault}{\sfdefault}
+\definecolor{tor}{HTML}{F4A340}
+\definecolor{stu}{HTML}{4A90D9}
+\definecolor{prj}{HTML}{6DBE74}
+\definecolor{cosc}{HTML}{9B6BC9}
+\definecolor{cet}{HTML}{D9534F}
+\definecolor{lrt}{HTML}{1B7F79}
+\definecolor{gh}{HTML}{CCCCCC}
+\definecolor{gho}{HTML}{999999}
+\definecolor{txt}{HTML}{333333}
+\definecolor{g555}{HTML}{555555}
+\definecolor{g777}{HTML}{777777}
+\definecolor{g888}{HTML}{888888}
+\definecolor{gbb}{HTML}{BBBBBB}
+\definecolor{bgone}{HTML}{EAF2FB}
+\definecolor{bgtwo}{HTML}{F3F3F3}
+\definecolor{hdr}{HTML}{222222}
+\begin{document}
+\begin{tikzpicture}[font=\footnotesize,line width=1pt,every node/.append style={text=txt}]
+\tikzset{
+ ar/.style={-{Stealth[length=3pt,width=2.5pt]},line width=1pt,draw=txt},
+ par/.style={-{Stealth[length=3pt,width=2.5pt]},line width=1pt,draw=cosc},
+ gar/.style={-{Stealth[length=3pt,width=2.5pt]},line width=.8pt,draw=g888,dashed},
+ blk/.style={rounded corners=1pt,draw=txt,line width=.8pt,minimum width=2.0cm,minimum height=.25cm,inner sep=0pt,font=\fontsize{7}{7}\selectfont},
+ gblk/.style={rounded corners=1pt,fill=gh,draw=gho,dashed,line width=.8pt,minimum width=2.0cm,minimum height=.25cm,inner sep=0pt},
+ ell/.style={ellipse,fill=cosc,draw=none,text=white,minimum width=.9cm,minimum height=.22cm,inner sep=0pt,font=\fontsize{7}{7}\selectfont},
+ gell/.style={ellipse,fill=gh,draw=gho,dashed,line width=.8pt,minimum width=.9cm,minimum height=.22cm,inner sep=0pt},
+ proj/.style={rounded corners=1pt,fill=prj,draw=txt,line width=.6pt,minimum width=1.05cm,minimum height=.22cm,inner sep=0pt,font=\fontsize{7}{7}\selectfont},
+ gproj/.style={rounded corners=1pt,fill=gh,draw=gho,dashed,line width=.8pt,minimum width=1.05cm,minimum height=.22cm,inner sep=0pt},
+ lbox/.style={rounded corners=1pt,draw=none,minimum height=.5cm,inner sep=2pt,text=white,font=\footnotesize}
+}
+\begin{scope}[on background layer]
+\fill[bgone] (0,0.9) rectangle (14,15.0);
+\fill[bgtwo] (14,0.9) rectangle (35,15.0);
+\end{scope}
+\node[font=\bfseries\fontsize{12}{14}\selectfont,text=hdr] at (7,14.78) {Phase 1: Layer-wise feature warm start (epochs 0--30)};
+\node[font=\bfseries\fontsize{12}{14}\selectfont,text=hdr] at (24.5,14.78) {Phase 2: Teacher-free training (epochs 30--300)};
+\node[font=\fontsize{10}{12}\selectfont,text=g555] at (14,14.35) {K = 30 (10\%)};
+\draw[g555,line width=1.2pt,dash pattern=on 5pt off 3pt] (14,14.2)--(14,7.75);
+\draw[g555,line width=1.2pt,dash pattern=on 5pt off 3pt] (14,7.6)--(14,3.95);
+\draw[g555,line width=1.2pt,dash pattern=on 5pt off 3pt] (14,3.8)--(14,1.0);
+
+\draw[txt,line width=1pt] (1.05,8.575)--(.95,8.575)--(.95,12.125)--(1.05,12.125);
+\foreach \i in {1,...,12}{
+ \pgfmathsetmacro\y{8.7+0.3*(\i-1)}
+ \node[blk,fill=tor] at (2.1,\y) {\i};
+ \node[ell] at (3.95,\y) {cos};
+ \node[proj] at (5.825,\y) {Proj};
+ \node[blk,fill=stu,text=white] at (7.8,\y) {\i};
+ \draw[gar] (3.1,\y)--(3.5,\y);
+ \draw[par] (5.3,\y)--(4.4,\y);
+ \draw[ar] (6.8,\y)--(6.35,\y);
+}
+\node[anchor=west,font=\footnotesize\bfseries] (nodeTeachLbl) at (1.1,12.55) {Teacher: ViT-Base/16};
+\node[anchor=west,font=\scriptsize\itshape,text=g555] at ([xshift=3pt]nodeTeachLbl.east) {(frozen)};
+\node[font=\footnotesize\bfseries] at (7.8,12.55) {Student: ViT-Tiny/Small};
+\node[fill=white,inner sep=1.5pt,font=\scriptsize\itshape,text=g555] at (4.95,8.38) {paired at matching relative depth};
+\node[draw=txt,fill=white,rounded corners=2pt,minimum width=8.0cm,minimum height=.32cm,inner sep=0pt,font=\footnotesize,line width=.8pt] at (4.95,7.94) {Image patches};
+\draw[ar] (2.1,8.1)--(2.1,8.575);
+\draw[ar] (7.8,8.1)--(7.8,8.575);
+\draw[par] (3.95,12.11)--(3.95,12.28)--(10.0,12.28)--(10.0,13.0)--(10.5,13.0);
+\node[lbox,fill=cosc,minimum width=1.1cm] (nodeCosLoss) at (11.05,13.0) {$\mathcal{L}_{\mathrm{cos}}$};
+\node[font=\scriptsize,text=g555] at (11.05,12.45) {cosine loss on patch tokens};
+\node[font=\fontsize{10}{12}\selectfont] at (12.0,13.0) {+};
+\node[lbox,fill=cet,minimum width=1.1cm] (nodeCELoss) at (12.95,13.0) {$\mathcal{L}_{\mathrm{CE}}$};
+\draw[ar] (7.8,12.0)--(8.4,12.0)--(8.4,11.6)--(12.95,11.6)--(12.95,12.75);
+\node[font=\scriptsize] at (13.0,11.3) {labels $y$};
+
+\draw[-{Stealth[length=3pt,width=2.5pt]},g555,line width=1pt] (7.8,12.85) .. controls (9,14.7) and (14.8,14.7) .. (16,12.3);
+\node[fill=white,inner sep=1.5pt,font=\scriptsize\itshape] at (9.0,13.72) {drop teacher + projectors};
+
+\foreach \i in {1,...,12}{
+ \pgfmathsetmacro\y{8.7+0.3*(\i-1)}
+ \node[gblk] at (16,\y) {};
+ \node[gell] at (17.85,\y) {};
+ \node[gproj] at (19.225,\y) {};
+ \node[blk,fill=stu,text=white] at (22.5,\y) {\i};
+}
+\draw[cet,line width=3pt] (15.1,8.8)--(19.65,11.9);
+\draw[cet,line width=3pt] (15.1,11.9)--(19.65,8.8);
+\node[text=cet,font=\footnotesize,align=center] at (17.4,8.15) {Teacher removed\\Projectors removed};
+\node[font=\footnotesize\bfseries] at (22.5,12.55) {Student: ViT-Tiny/Small};
+\node[lbox,fill=cet,minimum width=4.4cm,minimum height=.6cm,font=\fontsize{10}{12}\selectfont] at (29.1,12.8) {Cross-entropy loss ($\mathcal{L}_{\mathrm{CE}}$)};
+\draw[ar] (23.5,12.0) to[out=0,in=180] (26.9,12.8);
+\node[align=center,font=\footnotesize] at (25.2,11.4) {labels $y$\\[-1pt]{\scriptsize\itshape\color{g555} standard augmentation}};
+
+\foreach \i in {1,...,12}{
+ \pgfmathsetmacro\yb{5.55+0.15*(\i-1)}
+ \pgfmathsetmacro\xu{1.3+0.42333*2.5*(\i-1)}
+ \node[anchor=east,font=\fontsize{7}{7}\selectfont] at (1.2,\yb) {\i};
+ \fill[gh] (1.3,\yb-.055) rectangle (\xu,\yb+.055);
+ \fill[cosc] (\xu,\yb-.055) rectangle (14,\yb+.055);
+}
+\draw[-{Stealth[length=3pt,width=2.5pt]},cosc,line width=.6pt] (14.3,5.65)--(15.1,6.9);
+\node[anchor=west,font=\scriptsize\itshape,text=cosc] at (15.3,6.3) {shallow $\rightarrow$ deep};
+\node[font=\fontsize{10}{12}\selectfont\itshape,text=g777] at (24.3,6.375) {no feature loss};
+\draw[gbb,dotted,line width=.8pt] (1.3,5.1)--(34.6,5.1);
+\draw[gbb,line width=.5pt] (1.3,4.15)--(34.6,4.15);
+\draw[txt,line width=1pt] (1.3,4.05)--(1.3,5.25);
+\draw[txt,line width=.8pt] (1.22,4.15)--(1.3,4.15);
+\draw[txt,line width=.8pt] (1.22,5.1)--(1.3,5.1);
+\node[anchor=east,font=\scriptsize] at (1.15,4.15) {0};
+\node[anchor=east,font=\scriptsize] at (1.15,5.1) {1};
+\node[rotate=90,font=\footnotesize] at (.6,4.65) {CE weight};
+\draw[cet,line width=2pt] (1.3,4.245)--(14,5.1)--(34.6,5.1);
+\node[font=\scriptsize,text=cet] at (9.5,4.4) {ramps up};
+
+\draw[txt,line width=1pt] (1.3,1.75)--(1.3,3.6);
+\draw[txt,line width=1pt] (1.3,1.75)--(34.6,1.75);
+\node[rotate=90,font=\footnotesize] at (.8,2.7) {LR};
+\foreach \e/\xx in {0/1.3,30/14,300/34.6}{
+ \draw[txt,line width=.8pt] (\xx,1.75)--(\xx,1.67);
+ \node[font=\scriptsize] at (\xx,1.47) {\e};
+}
+\node[font=\footnotesize] at (30.8,1.47) {Epoch};
+\node[fill=bgone,inner sep=0pt,font=\scriptsize] at (14,1.75) {//};
+\node[font=\scriptsize\itshape,text=g555] at (14,1.0) {axis not to scale};
+% LR curve, phase 1
+\draw[lrt,line width=2.5pt,line cap=round,domain=0:30,samples=40,smooth,variable=\x]
+ plot ({1.3+0.42333*\x},{1.75+0.8*(1+cos(180*\x/300))});
+% LR curve, phase 2
+\draw[lrt,line width=2.5pt,line cap=round,domain=30:300,samples=80,smooth,variable=\x]
+ plot ({14+0.0763*(\x-30)},{1.75+0.8*(1+cos(180*\x/300))});
+\draw[-{Stealth[length=3pt,width=2.5pt]},lrt,line width=1pt] (19.4,3.45)--(14.2,3.33);
+\node[anchor=west,font=\footnotesize,text=lrt] at (19.5,3.45) {no restart: LR continuous across boundary};
+\filldraw[fill=lrt,draw=white,line width=1pt] (14,3.311) circle (.13);
+\end{tikzpicture}
+\end{document}
+```
