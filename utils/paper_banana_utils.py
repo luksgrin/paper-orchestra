@@ -618,8 +618,9 @@ def critique_and_revise_figure(
 ) -> Tuple[str, str]:
     """
     Critiques the generated figure and provides revised descriptions.
-    ``render_error``: why the last rendering produced no image (shown to the
-    critic in place of the image).
+    ``render_error``: why the latest rendering failed. Without an image it
+    is shown in place of the image; with one (the last version that
+    rendered) it is added as a note that a later revision failed.
     """
     model_name = _plotting_model(model_name)
     if task_name == "plot":
@@ -640,6 +641,15 @@ def critique_and_revise_figure(
         parts.append(
             Part.image(data=base64.b64decode(base64_image), mime_type="image/jpeg")
         )
+        if render_error:
+            parts.append(
+                Part.text_part(
+                    "\n[SYSTEM NOTICE] This is the last version of the figure that "
+                    "rendered. A later revision could not be rendered (error, last "
+                    "lines below), so it was discarded; critique the figure shown "
+                    "against the detailed description below.\n" + render_error[-2000:]
+                )
+            )
     else:
         notice = "\n[SYSTEM NOTICE] The plot image could not be generated based on the current description (likely due to invalid code). Please check the description for errors (e.g., syntax issues, missing data) and provide a revised version."
         if render_error:

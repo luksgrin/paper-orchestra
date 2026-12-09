@@ -142,29 +142,34 @@ def process_single_figure(
         diagram_renderer=diagram_renderer,
     )
     render_failures = 0 if render.ok else 1
+    fig_id = fig_plan.get("figure_id", "Unknown")
 
+    # ``good``: the last successful rendering and the description it was
+    # drawn from. It is what the critic judges, what the caption describes
+    # and what goes into the paper; a later rendering that fails never
+    # replaces it. ``last``: the latest attempt, whose code and error are
+    # sent back to the model when it failed.
+    good = render if render.ok else None
+    good_description = styled_figure_desc if render.ok else None
     current_description = styled_figure_desc
-    # The last successful rendering (what the critic and the paper get) and
-    # the last attempt (whose error is fed back when it failed).
-    current = render if render.ok else None
     last = render
 
     # 5. Critic Iteration
     critic_history = []
     for round_idx in range(max_critic_rounds):
-        print(
-            f"[{fig_plan.get('figure_id', 'Unknown')}] Running critic round {round_idx + 1}/{max_critic_rounds}..."
-        )
+        print(f"[{fig_id}] Running critic round {round_idx + 1}/{max_critic_rounds}...")
         try:
             revised_desc, suggestions = critique_and_revise_figure(
                 task_name=task_name,
                 raw_content=raw_content,
                 description=visual_intent,
-                figure_desc=current_description,
-                base64_image=current.image_b64 if current else None,
+                # With a good image, judge it against the description it was
+                # drawn from; a failed revision is reported as a note.
+                figure_desc=good_description if good else current_description,
+                base64_image=good.image_b64 if good else None,
                 round_idx=round_idx,
                 model_name=model_name,
-                render_error=None if current else last.error,
+                render_error=None if last.ok else last.error,
             )
 
             critic_history.append(
@@ -177,12 +182,12 @@ def process_single_figure(
 
             if suggestions.strip() == "No changes needed.":
                 print(
-                    f"[{fig_plan.get('figure_id', 'Unknown')}] Critic round {round_idx + 1}: No changes needed. Finishing refinement."
+                    f"[{fig_id}] Critic round {round_idx + 1}: No changes needed. Finishing refinement."
                 )
                 break
 
             print(
-                f"[{fig_plan.get('figure_id', 'Unknown')}] Critic round {round_idx + 1}: Changes needed. Re-generating based on suggestions..."
+                f"[{fig_id}] Critic round {round_idx + 1}: Changes needed. Re-generating based on suggestions..."
             )
             current_description = revised_desc
             last = render_figure(
@@ -195,24 +200,61 @@ def process_single_figure(
                 previous=last,
             )
             if last.ok:
-                current = last
+                good, good_description = last, current_description
             else:
                 render_failures += 1
         except Exception as e:
-            print(
-                f"[ERROR in {fig_plan.get('figure_id', 'Unknown')} Critic Round {round_idx + 1}]: {e}"
-            )
+            print(f"[ERROR in {fig_id} Critic Round {round_idx + 1}]: {e}")
             break
 
-    print(f"[{fig_plan.get('figure_id', 'Unknown')}] Generating caption...")
-    caption = generate_figure_caption(
-        task_name=task_name,
-        raw_content=raw_content,
-        description=visual_intent,
-        figure_desc=current_description,
-        base64_image=current.image_b64 if current else None,
-        model_name=model_name,
+    # One repair attempt when the latest rendering failed (after the last
+    # critic round, or with no critic rounds): the model gets the failed code
+    # and its error once more. At most one extra code call per figure. Not
+    # when the critic accepted the last good version as it is.
+    accepted = bool(critic_history) and (
+        critic_history[-1]["suggestions"].strip() == "No changes needed."
     )
+    if not last.ok and last.source and last.error and not (accepted and good):
+        print(f"[{fig_id}] The latest rendering failed; asking for one repair...")
+        try:
+            repaired = render_figure(
+                task_name=task_name,
+                figure_description=current_description,
+                model_name=model_name,
+                image_model_name=image_model_name,
+                aspect_ratio=aspect_ratio,
+                diagram_renderer=diagram_renderer,
+                previous=last,
+            )
+        except Exception as e:
+            print(f"[ERROR in {fig_id} repair]: {e}")
+            repaired = None
+        if repaired is not None and repaired.ok:
+            good, good_description = repaired, current_description
+        elif repaired is not None:
+            render_failures += 1
+    if good is not None and good is not last and not last.ok:
+        print(
+            f"[{fig_id}] Keeping the last version that rendered; the later "
+            "revision could not be rendered."
+        )
+
+    if good is None:
+        # Nothing ever rendered: no caption call; the figure is dropped by
+        # PlottingAgent.run with a warning.
+        caption = ""
+        current_description = current_description or ""
+    else:
+        print(f"[{fig_id}] Generating caption...")
+        caption = generate_figure_caption(
+            task_name=task_name,
+            raw_content=raw_content,
+            description=visual_intent,
+            figure_desc=good_description,
+            base64_image=good.image_b64,
+            model_name=model_name,
+        )
+        current_description = good_description
 
     clean_description = current_description
     if "Detailed Description:" in clean_description:
@@ -239,10 +281,10 @@ def process_single_figure(
             else ("image_model" if task_name == "diagram" else "matplotlib")
         ),
         "render_failures": render_failures,
-        "base64_img": current.image_b64 if current else None,
+        "base64_img": good.image_b64 if good else None,
         # Not written to plotting_results.json (see PlottingAgent.run).
-        "pdf_bytes": current.pdf_bytes if current else None,
-        "source_code": current.source if current else None,
+        "pdf_bytes": good.pdf_bytes if good else None,
+        "source_code": good.source if good else None,
     }
 
 

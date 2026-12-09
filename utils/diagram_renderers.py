@@ -44,6 +44,8 @@ class DiagramRenderer:
     languages = ()
     system_prompt = ""
     instructions = ""
+    # (text found in an error, hint added to the repair request)
+    error_hints = ()
 
     def code_prompt(
         self,
@@ -63,6 +65,11 @@ class DiagramRenderer:
                 "and return the complete corrected code.\n"
                 f"Previous code:\n```\n{previous_code}\n```\n"
                 f"Error:\n{previous_error}\n"
+            )
+            prompt += "".join(
+                f"Hint: {hint}\n"
+                for pattern, hint in self.error_hints
+                if pattern in previous_error
             )
         return prompt + "\nCode:"
 
@@ -105,7 +112,23 @@ Requirements:
 - It is compiled with pdflatex and no shell escape: do not use \write18, \input or \include of other files, external images, fontspec or any package not listed above.
 - Place nodes with the positioning library (e.g. right=of, below=of) or explicit coordinates so that nothing overlaps; size boxes with minimum width/height and text width so every label fits; connect them with -{Stealth} arrows.
 - Define colours with \definecolor (HTML hex values) and use a white background, a restrained palette and consistent line widths. Do not draw a figure title or caption.
+- Keep every coordinate within a few tens of centimetres (TeX fails with "Dimension too large" beyond about 5.7 m). Draw curves in scaled units, e.g. map 300 epochs to 10 cm, or from a few precomputed points; never use a plot domain or \foreach values in the hundreds.
+- Do not redefine existing commands: give any \newcommand a distinctive name (e.g. \lg already exists).
 - Return only the code in a single ```latex code block."""
+
+    error_hints = (
+        (
+            "Dimension too large",
+            "a coordinate or intermediate value exceeded TeX's limit (about "
+            "16000pt). Compute positions in scaled units (e.g. x in cm = "
+            "epoch/30), keep plot domains small or use precomputed coordinates, "
+            "and avoid values in the hundreds inside pgfmath expressions.",
+        ),
+        (
+            "already defined",
+            "a \\newcommand reused an existing name; rename it.",
+        ),
+    )
 
     def render(self, answer, timeout=DEFAULT_TIMEOUT_SEC):
         code = extract_code(answer, self.languages)
