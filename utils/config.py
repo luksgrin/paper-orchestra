@@ -36,8 +36,9 @@ Schema::
 
     [plotting]
     reference_dir = ""            # optional PaperBanana reference data
-    diagram_renderer = "matplotlib"   # or "tikz": draws diagrams from code
-                                      # when no [image] model is configured
+    diagram_renderer = "tikz"     # or "matplotlib": draws diagrams from code
+                                  # when no [image] model is configured
+    sandbox = "auto"              # or "os" / "process": isolation of figure code
 
     [literature]                  # optional; paper metadata sources, in order
     sources = ["arxiv", "openalex"]   # default: semantic_scholar first when
@@ -111,10 +112,14 @@ _TOP_KEYS = {
     "literature",
 }
 
-# Renderers for code-drawn diagrams (utils/diagram_renderers.py). The default
-# is PROVISIONAL, pending the owner's choice after comparing samples.
+# Renderers for code-drawn diagrams (utils/diagram_renderers.py).
 DIAGRAM_RENDERERS = ("matplotlib", "tikz")
-DEFAULT_DIAGRAM_RENDERER = "matplotlib"
+DEFAULT_DIAGRAM_RENDERER = "tikz"
+
+# Isolation of figure code (utils/os_sandbox.py): OS sandbox when available
+# ("auto"), required ("os"), or process-level only ("process").
+SANDBOX_LEVELS = ("auto", "os", "process")
+DEFAULT_SANDBOX_LEVEL = "auto"
 
 # Paper metadata sources for the literature stage (utils/literature_sources.py).
 LITERATURE_SOURCES = ("semantic_scholar", "arxiv", "openalex")
@@ -140,6 +145,8 @@ class OrchestraConfig:
     reference_dir: Optional[str] = None
     # None: DEFAULT_DIAGRAM_RENDERER (see diagram_renderer_name()).
     diagram_renderer: Optional[str] = None
+    # None: DEFAULT_SANDBOX_LEVEL (see sandbox_level()).
+    sandbox: Optional[str] = None
     # None: the default chain (depends on SEMANTIC_SCHOLAR_API_KEY).
     literature_sources: Optional[List[str]] = None
     source: str = "defaults"  # path of the file, or "defaults"
@@ -174,6 +181,10 @@ class OrchestraConfig:
         """How diagrams are drawn from code when no image model is set."""
         return self.diagram_renderer or DEFAULT_DIAGRAM_RENDERER
 
+    def sandbox_level(self) -> str:
+        """Isolation of model-written figure code: auto, os or process."""
+        return self.sandbox or DEFAULT_SANDBOX_LEVEL
+
     def resolved(self) -> dict:
         """Roles and image as (model, resolved backend): what runs."""
 
@@ -191,6 +202,7 @@ class OrchestraConfig:
             "max_concurrency": self.max_concurrency,
             "reference_dir": self.reference_dir,
             "diagram_renderer": self.diagram_renderer_name(),
+            "sandbox": self.sandbox_level(),
             "literature_sources": self.literature_sources,
             "source": self.source,
         }
@@ -213,6 +225,7 @@ class OrchestraConfig:
             "image_explicit": self.image_explicit,
             "reference_dir": self.reference_dir,
             "diagram_renderer": self.diagram_renderer,
+            "sandbox": self.sandbox,
             "literature_sources": self.literature_sources,
             "source": self.source,
         }
@@ -234,6 +247,7 @@ class OrchestraConfig:
             image_explicit=bool(data.get("image_explicit")),
             reference_dir=data.get("reference_dir"),
             diagram_renderer=data.get("diagram_renderer"),
+            sandbox=data.get("sandbox"),
             literature_sources=data.get("literature_sources"),
             source=data.get("source", "defaults"),
         )
@@ -321,7 +335,9 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
     if not isinstance(plotting, dict):
         raise ConfigError(f"{source}: [plotting] must be a table.")
     _check_keys(
-        plotting, {"reference_dir", "diagram_renderer"}, f"{source}: [plotting]"
+        plotting,
+        {"reference_dir", "diagram_renderer", "sandbox"},
+        f"{source}: [plotting]",
     )
     reference_dir = plotting.get("reference_dir") or None
     if reference_dir is not None and not isinstance(reference_dir, str):
@@ -331,6 +347,12 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
         raise ConfigError(
             f"{source}: plotting.diagram_renderer must be one of "
             f"{', '.join(DIAGRAM_RENDERERS)}, got {diagram_renderer!r}."
+        )
+    sandbox = plotting.get("sandbox")
+    if sandbox is not None and sandbox not in SANDBOX_LEVELS:
+        raise ConfigError(
+            f"{source}: plotting.sandbox must be one of "
+            f"{', '.join(SANDBOX_LEVELS)}, got {sandbox!r}."
         )
 
     literature = data.get("literature", {})
@@ -363,6 +385,7 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
         image_explicit=image_table is not None,
         reference_dir=reference_dir,
         diagram_renderer=diagram_renderer,
+        sandbox=sandbox,
         literature_sources=literature_sources,
         source=source,
     )

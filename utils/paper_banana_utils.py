@@ -334,13 +334,14 @@ Provide your response strictly in the following JSON format.
 # ==========================================
 
 
-def render_plot_code(code_text: str) -> RenderResult:
+def render_plot_code(code_text: str, want_pdf: bool = True) -> RenderResult:
     """Runs the plot code from a model answer in the sandbox
     (utils/plot_sandbox.py: separate process, scratch directory, stripped
-    environment, timeout). The image is the current figure as a 300 dpi JPEG,
-    as the in-process worker produced it."""
+    environment, timeout, OS sandbox when available). The result is the
+    current figure as a vector PDF for the paper (``want_pdf``) and a 300 dpi
+    JPEG preview, as the in-process worker produced it."""
     code = extract_code(code_text, ("python", "py"))
-    result = run_matplotlib(code)
+    result = run_matplotlib(code, want_pdf=want_pdf)
     if result.error:
         print(f"Error executing plot code: {result.error[-500:]}")
     return result
@@ -352,7 +353,7 @@ def execute_plot_code_worker(code_text: str) -> str:
     Kept for callers of the old in-process worker; the code now runs in the
     sandbox (see render_plot_code).
     """
-    return render_plot_code(code_text).image_b64
+    return render_plot_code(code_text, want_pdf=False).image_b64
 
 
 # ==========================================
@@ -678,7 +679,7 @@ def critique_and_revise_figure(
 
 
 def _plot_code_prompt(figure_description, previous: Optional[RenderResult]):
-    prompt = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Only provide the code without any explanations. Code:"
+    prompt = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Do not draw a figure title: the caption is set separately in the paper (axis labels, legends and short panel labels such as '(a) ...' stay). Place value labels, annotations and the legend so that they do not overlap each other or the data.\n Only provide the code without any explanations. Code:"
     if previous is not None and previous.error and previous.source:
         prompt += (
             "\n\nThe previous code for this plot failed. Fix the problem and "
