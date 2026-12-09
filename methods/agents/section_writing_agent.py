@@ -161,6 +161,12 @@ class SectionWritingAgent:
                             ".pdf"
                         ):  # We can only pass raster images, not PDFs, to Vertex Vision
                             image_paths.append(img_path)
+                        elif name.endswith(".pdf"):
+                            # A vector figure from the plotting agent comes
+                            # with a JPEG preview of the same name.
+                            preview = os.path.splitext(img_path)[0] + ".jpg"
+                            if os.path.exists(preview):
+                                image_paths.append(preview)
 
         except Exception as e:
             return f"Error reading input files: {str(e)}"

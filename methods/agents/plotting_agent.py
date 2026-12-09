@@ -18,12 +18,12 @@ import base64
 import concurrent.futures
 
 from utils.common_utils import load_md_file
-from utils.config import IMAGE_OPT_IN_HINT, active_config, model_for
+from utils.config import active_config, model_for
 from utils.paper_banana_utils import (
     retrieve_few_shot_examples,
     predict_figure_content,
     style_figure_content,
-    generate_figure_visuals,
+    render_figure,
     critique_and_revise_figure,
     generate_figure_caption,
 )
@@ -36,16 +36,19 @@ def process_single_figure(
     image_model_name=None,
     max_critic_rounds=3,
     reference_dir=None,
+    diagram_renderer=None,
 ):
     """Plans, renders, critiques and captions one figure.
 
     ``model_name`` None means the configured "plotting" role.
     ``image_model_name`` None means the configured [image] model, False
     means image generation is off. With it off, a figure planned as a
-    diagram is skipped (returns None) with a warning.
+    diagram is drawn from model-written code by ``diagram_renderer``
+    ("matplotlib" or "tikz"; None = [plotting] diagram_renderer).
     """
     model_name = model_for("plotting", model_name)
     image_model_name = resolve_image_model(image_model_name)
+    diagram_renderer = diagram_renderer or active_config().diagram_renderer_name()
     print(f"Processing figure: {fig_plan.get('figure_id', 'Unknown')}")
     title = fig_plan.get("title", "")
     plot_type = fig_plan.get("plot_type", "").lower()
@@ -58,14 +61,13 @@ def process_single_figure(
     else:
         task_name = plot_type
 
-    if task_name == "diagram" and image_model_name is False:
+    # A diagram without an image model is drawn from code.
+    code_rendered = task_name == "diagram" and image_model_name is False
+    if code_rendered:
         print(
-            f"WARNING: skipping figure '{fig_plan.get('figure_id', 'Unknown')}' "
-            f"({title!r}): it is planned as a diagram, which needs image "
-            "generation, and image generation is not configured. The paper is "
-            "written without this figure. " + IMAGE_OPT_IN_HINT
+            f"[{fig_plan.get('figure_id', 'Unknown')}] Diagram drawn from code "
+            f"({diagram_renderer}); no image-generation model is configured."
         )
-        return None
 
     # Gather raw material
     raw_content = ""
@@ -112,6 +114,7 @@ def process_single_figure(
         examples=examples,
         model_name=model_name,
         reference_dir=reference_dir,
+        code_rendered=code_rendered,
     )
 
     # 3. Stylist Refinement
@@ -123,22 +126,28 @@ def process_single_figure(
         figure_desc=figure_desc,
         model_name=model_name,
         reference_dir=reference_dir,
+        code_rendered=code_rendered,
     )
 
     # 4. Initial Generation
     print(
         f"[{fig_plan.get('figure_id', 'Unknown')}] Generating initial visual with aspect ratio {aspect_ratio}..."
     )
-    base64_img = generate_figure_visuals(
+    render = render_figure(
         task_name=task_name,
         figure_description=styled_figure_desc,
         model_name=model_name,
         image_model_name=image_model_name,
         aspect_ratio=aspect_ratio,
+        diagram_renderer=diagram_renderer,
     )
+    render_failures = 0 if render.ok else 1
 
     current_description = styled_figure_desc
-    current_img = base64_img
+    # The last successful rendering (what the critic and the paper get) and
+    # the last attempt (whose error is fed back when it failed).
+    current = render if render.ok else None
+    last = render
 
     # 5. Critic Iteration
     critic_history = []
@@ -152,9 +161,10 @@ def process_single_figure(
                 raw_content=raw_content,
                 description=visual_intent,
                 figure_desc=current_description,
-                base64_image=current_img,
+                base64_image=current.image_b64 if current else None,
                 round_idx=round_idx,
                 model_name=model_name,
+                render_error=None if current else last.error,
             )
 
             critic_history.append(
@@ -175,16 +185,19 @@ def process_single_figure(
                 f"[{fig_plan.get('figure_id', 'Unknown')}] Critic round {round_idx + 1}: Changes needed. Re-generating based on suggestions..."
             )
             current_description = revised_desc
-            new_img = generate_figure_visuals(
+            last = render_figure(
                 task_name=task_name,
                 figure_description=current_description,
                 model_name=model_name,
                 image_model_name=image_model_name,
                 aspect_ratio=aspect_ratio,
+                diagram_renderer=diagram_renderer,
+                previous=last,
             )
-
-            if new_img:
-                current_img = new_img
+            if last.ok:
+                current = last
+            else:
+                render_failures += 1
         except Exception as e:
             print(
                 f"[ERROR in {fig_plan.get('figure_id', 'Unknown')} Critic Round {round_idx + 1}]: {e}"
@@ -197,7 +210,7 @@ def process_single_figure(
         raw_content=raw_content,
         description=visual_intent,
         figure_desc=current_description,
-        base64_image=current_img,
+        base64_image=current.image_b64 if current else None,
         model_name=model_name,
     )
 
@@ -220,7 +233,16 @@ def process_single_figure(
         "caption": caption,
         "aspect_ratio": aspect_ratio,
         "critic_history": critic_history,
-        "base64_img": current_img,
+        "renderer": (
+            diagram_renderer
+            if code_rendered
+            else ("image_model" if task_name == "diagram" else "matplotlib")
+        ),
+        "render_failures": render_failures,
+        "base64_img": current.image_b64 if current else None,
+        # Not written to plotting_results.json (see PlottingAgent.run).
+        "pdf_bytes": current.pdf_bytes if current else None,
+        "source_code": current.source if current else None,
     }
 
 
@@ -240,13 +262,18 @@ class PlottingAgent:
         image_model_name=None,
         max_critic_rounds: int = 3,
         reference_dir: str = None,
+        diagram_renderer: str = None,
     ):
-        # None: the configured "plotting" role and [image] model;
-        # image_model_name=False turns image generation off.
+        # None: the configured "plotting" role, [image] model and diagram
+        # renderer; image_model_name=False turns image generation off (and
+        # diagrams are then drawn from code).
         self.model_name = model_for("plotting", model_name)
         self.image_model_name = resolve_image_model(image_model_name)
         self.max_critic_rounds = max_critic_rounds
         self.reference_dir = reference_dir
+        self.diagram_renderer = (
+            diagram_renderer or active_config().diagram_renderer_name()
+        )
 
     def run(
         self,
@@ -270,6 +297,7 @@ class PlottingAgent:
                     self.image_model_name,
                     self.max_critic_rounds,
                     self.reference_dir,
+                    self.diagram_renderer,
                 ): (idx, plan)
                 for idx, plan in enumerate(plotting_plan)
             }
@@ -298,19 +326,38 @@ class PlottingAgent:
             os.makedirs(figures_dir, exist_ok=True)
 
             for res in results:
+                fig_id_clean = res["figure_id"].replace(" ", "_").lower()
                 if res.get("base64_img"):
-                    fig_id_clean = res["figure_id"].replace(" ", "_").lower()
                     img_path = os.path.join(figures_dir, f"{fig_id_clean}.jpg")
                     try:
                         with open(img_path, "wb") as fh:
                             fh.write(base64.b64decode(res["base64_img"]))
                         print(f"Saved {img_path}")
                         res["image_path"] = f"figures/{fig_id_clean}.jpg"
+                        if res.get("pdf_bytes"):
+                            # Vector version for the paper; the JPEG stays as
+                            # the preview that models look at.
+                            pdf_path = os.path.join(figures_dir, f"{fig_id_clean}.pdf")
+                            with open(pdf_path, "wb") as fh:
+                                fh.write(res["pdf_bytes"])
+                            res["preview_path"] = res["image_path"]
+                            res["image_path"] = f"figures/{fig_id_clean}.pdf"
                     except Exception as e:
                         print(f"Failed to save image {fig_id_clean}: {e}")
+                else:
+                    print(
+                        f"WARNING: figure '{res['figure_id']}' could not be "
+                        "rendered; the paper is written without it."
+                    )
+                if res.get("source_code") and res.get("image_path"):
+                    ext = ".tex" if res.get("renderer") == "tikz" else ".py"
+                    src_path = os.path.join(figures_dir, f"{fig_id_clean}_source{ext}")
+                    with open(src_path, "w", encoding="utf-8") as fh:
+                        fh.write(res["source_code"])
+                    res["source_path"] = f"figures/{fig_id_clean}_source{ext}"
 
-                if "base64_img" in res:
-                    del res["base64_img"]
+                for key in ("base64_img", "pdf_bytes", "source_code"):
+                    res.pop(key, None)
 
             with open(output_filepath, "w", encoding="utf-8") as f:
                 json.dump(results, f, indent=4)
