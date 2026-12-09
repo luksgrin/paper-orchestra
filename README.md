@@ -146,7 +146,8 @@ model = "gemini-3-pro-image-preview"
 
 [plotting]
 reference_dir = "../PaperBanana"   # optional few-shot reference data for figures
-diagram_renderer = "matplotlib"    # or "tikz": draws diagrams from code without [image]
+diagram_renderer = "tikz"          # or "matplotlib": draws diagrams from code without [image]
+sandbox = "auto"                   # or "os" / "process": isolation of model-written figure code
 ```
 
 - A model of `"default"` (or `""`) lets an agent-CLI backend use its own default model; the `gemini` and `openai` backends need an explicit name.
@@ -188,14 +189,20 @@ uv run paper-orchestra --raw_materials_dir <dir> --latex_template_dir cvpr2025 -
 **Live check.** `PAPER_ORCHESTRA_LIVE_TESTS=1 uv run pytest tests/test_agent_cli_live.py` makes three small calls each through `claude` and `opencode`.
 
 ### Figures (`--use_plotting true`)
-Plots are drawn from matplotlib code the plotting model writes. Diagrams use the `[image]` model when one is configured; otherwise they are drawn from code too, by the renderer chosen with `[plotting] diagram_renderer`:
+Plots are drawn from matplotlib code the plotting model writes, without a title of their own (the LaTeX caption is the title). Diagrams use the `[image]` model when one is configured; otherwise they are drawn from code too, by the renderer chosen with `[plotting] diagram_renderer`:
 
-- `matplotlib` (the current default, provisional): boxes, arrows and labels drawn with matplotlib.
-- `tikz`: a TikZ picture compiled with `pdflatex` (the `standalone` class and TikZ are in a standard TeX Live install, which the pipeline needs anyway).
+- `tikz` (default): a TikZ picture compiled with `pdflatex`. It needs the `standalone` class and TikZ, both in a standard TeX Live or MacTeX install, which the pipeline needs anyway. When plotting is on, the run checks this once at start and stops with what is missing if it does not work; `diagram_renderer = "matplotlib"` is the alternative.
+- `matplotlib`: boxes, arrows and labels drawn with matplotlib.
 
-Code-drawn diagrams are saved as vector PDFs (`figures/<id>.pdf`) with a JPEG preview and their source code next to them. When the code fails, the error is shown to the plotting model, which then fixes it.
+Plots and code-drawn diagrams go into the paper as vector PDFs (`figures/<id>.pdf`, TrueType fonts embedded) with a JPEG preview, which the models look at, and their source code next to them. When the code fails, the error is shown to the plotting model, which then fixes it.
 
-The generated code runs in a separate process (`utils/plot_sandbox.py`): a fresh scratch directory as working directory, a time limit, an environment without your API keys or tokens, CPU and file-size limits, and only the finished image copied back; LaTeX runs without shell escape and cannot read or write files above its directory. This keeps accidents and leaked secrets out, but it is **not a security boundary**: the code runs as your user, can read your files and use the network. Run the pipeline on materials you trust.
+**Isolation of the generated code** (`[plotting] sandbox`):
+
+- Always (`utils/plot_sandbox.py`): a separate process in a fresh scratch directory, a time limit that kills the process and its children, an environment without your API keys or tokens, CPU and file-size limits, and only the checked output file copied back. LaTeX runs without shell escape and cannot read or write files above its directory.
+- OS sandbox (`utils/os_sandbox.py`), used by `auto` (the default) when available and required by `os`: on macOS `sandbox-exec`, on Linux `bwrap` (bubblewrap) if installed. It adds: no network; no writes outside the scratch directory; no reads outside the scratch directory, the Python and TeX installations and system libraries, fonts and time-zone data, so your home directory, keys, credential stores and the repository's `.env` cannot be read. Tested on macOS; the Linux `bwrap` variant is **unverified** (built from its documentation, never run). `sandbox-exec` is deprecated by Apple but works on current macOS.
+- With `auto` and no OS sandbox available, a one-line warning says isolation is reduced; `process` skips the OS sandbox. At process level the code can read your files, write outside the scratch directory and use the network.
+
+Neither level protects against a kernel or sandbox escape. Run the pipeline on materials you trust. The level used is recorded in `run_state.json` under the plotting stage.
 
 ### Resuming a run
 A run records its progress in `<output_dir>/run_state.json` and caches every model call in `<output_dir>/.llm_cache/`. Re-running the same command with the same `--output_dir` resumes it: finished stages whose inputs are unchanged are skipped, and the interrupted stage replays its completed model calls from the cache instead of calling the model again. A stage is rerun (with every stage after it) when its inputs change: the raw materials, the template, a model name, the backend, or the agent and prompt code it uses. A resumed run keeps its original `--research_cutoff` unless you pass one.
