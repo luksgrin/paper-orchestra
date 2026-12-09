@@ -130,14 +130,17 @@ judge = {_value(s["judge"])}
 # fast = {{ backend = "gemini", model = "{DEFAULT_MODELS["fast"]}" }}
 
 # Image generation for method diagrams (only with --use_plotting true).
-# Without an [image] section no images are generated: plots are rendered
-# from code, and figures planned as diagrams are skipped with a warning.
+# Without an [image] section no images are generated: plots and diagrams
+# are drawn from model-written code (see diagram_renderer below).
 {image_block}
 [plotting]
 # Optional path to the PaperBanana reference data used as few-shot examples
 # for figures (relative paths are relative to this file). Without it the
 # figure agents work without examples.
 # reference_dir = "../PaperBanana"
+# How diagrams are drawn from code when there is no [image] section:
+# "matplotlib" or "tikz" (compiled with pdflatex).
+# diagram_renderer = "matplotlib"
 
 [literature]
 # Where the literature stage looks up paper metadata (title match, authors,
