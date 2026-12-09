@@ -41,14 +41,22 @@ What this does:
   (``openin_any=p``, ``openout_any=p``: no reading or writing of dot files or
   files above the working directory by absolute or ``..`` paths).
 
-What this does NOT do: it is not a security boundary. The code runs as the
-same user, can read any file that user can read (Python code; LaTeX is
-limited as above), can write files outside the scratch directory, and has
-full network access (there is no cheap portable way to cut the network off
-for a child process without privileges). It stops accidents and casual
-damage, and keeps secrets out of the child's environment; it does not stop a
-determined escape. Stronger isolation (a container, ``sandbox-exec``,
-``bwrap``) would wrap ``run_sandboxed``.
+On top of this, an OS-level sandbox (``utils.os_sandbox``: ``sandbox-exec``
+on macOS, ``bwrap`` on Linux) is used when available, per ``[plotting]
+sandbox``. The levels:
+
+* ``process`` (everything above, nothing more): the code runs as the same
+  user, can read any file that user can read (Python code; LaTeX is limited
+  as above), can write files outside the scratch directory, and has full
+  network access. It keeps secrets out of the child's environment and stops
+  accidents; it does not stop deliberate misuse.
+* OS sandbox (``auto`` when available, or ``os``): additionally no network,
+  no writes outside the scratch directory, and no reads outside the scratch
+  directory, the Python and TeX installations and system libraries, fonts
+  and time-zone data, so the user's home directory, keys, credential stores
+  and the repository's ``.env`` are out of reach. It does not protect against
+  a kernel exploit or a sandbox escape, and on macOS the child can still
+  learn whether paths above the allowed ones exist.
 """
 
 import base64
@@ -61,8 +69,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Set
+
+from utils import os_sandbox
 
 DEFAULT_TIMEOUT_SEC = 120
 OUTPUT_TAIL_CHARS = 4000
@@ -130,6 +141,8 @@ if not plt.get_fignums():
     sys.exit(3)
 plt.savefig("output.jpg", format="jpeg", bbox_inches="tight", dpi=300)
 if "--pdf" in sys.argv:
+    # TrueType (Type 42) fonts, embedded and subset: venues reject Type 3.
+    plt.rcParams["pdf.fonttype"] = 42
     plt.savefig("output.pdf", format="pdf", bbox_inches="tight")
 plt.close("all")
 """
@@ -142,6 +155,7 @@ class SandboxRun:
     stderr: str
     timed_out: bool
     seconds: float
+    isolation: str = "process"
 
 
 @dataclass
@@ -153,6 +167,7 @@ class RenderResult:
     error: Optional[str] = None  # for the model: what went wrong
     source: Optional[str] = None  # the code that was run
     seconds: float = 0.0
+    isolation: str = "process"  # "sandbox-exec", "bwrap" or "process"
 
     @property
     def ok(self) -> bool:
@@ -162,6 +177,27 @@ class RenderResult:
 def _tail(text: str, limit: int = OUTPUT_TAIL_CHARS) -> str:
     text = text or ""
     return text if len(text) <= limit else "...[truncated]...\n" + text[-limit:]
+
+
+_used_lock = threading.Lock()
+_used_isolation: Set[str] = set()
+
+
+def reset_used_isolation() -> None:
+    with _used_lock:
+        _used_isolation.clear()
+
+
+def used_isolation() -> List[str]:
+    """The isolation kinds used since the last reset (for the stage log)."""
+    with _used_lock:
+        return sorted(_used_isolation)
+
+
+def configured_isolation_level() -> str:
+    from utils.config import active_config
+
+    return active_config().sandbox_level()
 
 
 def sandbox_env(scratch: str, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -199,9 +235,17 @@ def run_sandboxed(
     cwd: str,
     env: Dict[str, str],
     timeout: float = DEFAULT_TIMEOUT_SEC,
+    isolation: str = "process",
+    read_paths: Iterable[str] = (),
 ) -> SandboxRun:
     """Runs ``argv`` (argv[0] an absolute path) with resource limits, no
-    stdin, captured output, in its own process group, killed at ``timeout``."""
+    stdin, captured output, in its own process group, killed at ``timeout``.
+
+    ``isolation``: "process", or an OS sandbox kind from
+    ``os_sandbox.resolve_isolation`` ("sandbox-exec", "bwrap"), which then
+    allows reads of the Python installation, ``read_paths`` and ``cwd`` (the
+    scratch directory, also the only writable place).
+    """
     aspace = LINUX_ADDRESS_SPACE_BYTES if sys.platform.startswith("linux") else 0
     launcher = [
         sys.executable,
@@ -214,6 +258,14 @@ def run_sandboxed(
         str(aspace),
         *argv,
     ]
+    launcher = os_sandbox.wrap(
+        launcher,
+        isolation,
+        cwd,
+        [*os_sandbox.python_read_paths(), *read_paths],
+    )
+    with _used_lock:
+        _used_isolation.add(isolation)
     started = time.monotonic()
     proc = subprocess.Popen(
         launcher,
@@ -243,7 +295,14 @@ def run_sandboxed(
         stderr=_tail(err),
         timed_out=timed_out,
         seconds=time.monotonic() - started,
+        isolation=isolation,
     )
+
+
+def _scratch(prefix: str) -> str:
+    # The real path: sandbox profiles match resolved paths (/var is a
+    # symlink to /private/var on macOS).
+    return os.path.realpath(tempfile.mkdtemp(prefix=prefix))
 
 
 # --- output checks -----------------------------------------------------------
@@ -320,10 +379,18 @@ def extract_code(answer: str, languages: Sequence[str]) -> str:
 
 
 def run_matplotlib(
-    code: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, want_pdf: bool = False
+    code: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+    want_pdf: bool = False,
+    isolation: Optional[str] = None,
 ) -> RenderResult:
-    """Runs matplotlib code in the sandbox; returns the current figure."""
-    scratch = tempfile.mkdtemp(prefix="po-plot-")
+    """Runs matplotlib code in the sandbox; returns the current figure.
+
+    ``isolation``: "auto", "os" or "process"; None = [plotting] sandbox.
+    """
+    kind = os_sandbox.resolve_isolation(isolation or configured_isolation_level())
+    scratch = _scratch("po-plot-")
     try:
         with open(os.path.join(scratch, "figure_code.py"), "w", encoding="utf-8") as f:
             f.write(code)
@@ -333,7 +400,11 @@ def run_matplotlib(
             ["--pdf"] if want_pdf else []
         )
         run = run_sandboxed(
-            argv, cwd=scratch, env=sandbox_env(scratch), timeout=timeout
+            argv,
+            cwd=scratch,
+            env=sandbox_env(scratch),
+            timeout=timeout,
+            isolation=kind,
         )
         if run.timed_out:
             return RenderResult(
@@ -341,24 +412,31 @@ def run_matplotlib(
                 "was stopped.",
                 source=code,
                 seconds=run.seconds,
+                isolation=kind,
             )
         if run.returncode != 0:
             detail = run.stderr.strip() or run.stdout.strip() or "no output"
             if run.returncode is not None and run.returncode < 0:
                 detail = f"killed by signal {-run.returncode}. {detail}"
             return RenderResult(
-                error=f"The code failed:\n{detail}", source=code, seconds=run.seconds
+                error=f"The code failed:\n{detail}",
+                source=code,
+                seconds=run.seconds,
+                isolation=kind,
             )
         try:
             image = check_image(os.path.join(scratch, "output.jpg"))
             pdf = check_pdf(os.path.join(scratch, "output.pdf")) if want_pdf else None
         except ValueError as e:
-            return RenderResult(error=str(e), source=code, seconds=run.seconds)
+            return RenderResult(
+                error=str(e), source=code, seconds=run.seconds, isolation=kind
+            )
         return RenderResult(
             image_b64=base64.b64encode(image).decode("utf-8"),
             pdf_bytes=pdf,
             source=code,
             seconds=run.seconds,
+            isolation=kind,
         )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -397,13 +475,26 @@ def find_pdflatex() -> Optional[str]:
     return shutil.which("pdflatex")
 
 
-def run_tikz(code: str, *, timeout: float = DEFAULT_TIMEOUT_SEC) -> RenderResult:
-    """Compiles a TikZ picture with pdflatex in the sandbox; PDF plus JPEG."""
+def run_tikz(
+    code: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+    isolation: Optional[str] = None,
+) -> RenderResult:
+    """Compiles a TikZ picture with pdflatex in the sandbox; PDF plus JPEG.
+
+    ``isolation``: "auto", "os" or "process"; None = [plotting] sandbox.
+    """
     pdflatex = find_pdflatex()
     if pdflatex is None:
         return RenderResult(error="pdflatex is not installed.", source=code)
+    kind = os_sandbox.resolve_isolation(isolation or configured_isolation_level())
     document = tikz_document(code)
-    scratch = tempfile.mkdtemp(prefix="po-tikz-")
+    scratch = _scratch("po-tikz-")
+
+    def result(**kw):
+        return RenderResult(source=document, isolation=kind, **kw)
+
     try:
         with open(os.path.join(scratch, "diagram.tex"), "w", encoding="utf-8") as f:
             f.write(document)
@@ -424,11 +515,17 @@ def run_tikz(code: str, *, timeout: float = DEFAULT_TIMEOUT_SEC) -> RenderResult
             "-halt-on-error",
             "diagram.tex",
         ]
-        run = run_sandboxed(argv, cwd=scratch, env=env, timeout=timeout)
+        run = run_sandboxed(
+            argv,
+            cwd=scratch,
+            env=env,
+            timeout=timeout,
+            isolation=kind,
+            read_paths=os_sandbox.tex_read_paths(pdflatex),
+        )
         if run.timed_out:
-            return RenderResult(
+            return result(
                 error=f"pdflatex did not finish within {timeout:.0f} seconds.",
-                source=document,
                 seconds=run.seconds,
             )
         log_path = os.path.join(scratch, "diagram.log")
@@ -437,10 +534,9 @@ def run_tikz(code: str, *, timeout: float = DEFAULT_TIMEOUT_SEC) -> RenderResult
             with open(log_path, encoding="utf-8", errors="replace") as f:
                 log = f.read()
         if run.returncode != 0:
-            return RenderResult(
+            return result(
                 error="LaTeX compilation failed:\n"
-                + (latex_log_tail(log) or run.stdout.strip()),
-                source=document,
+                + (latex_log_tail(log) or run.stderr.strip() or run.stdout.strip()),
                 seconds=run.seconds,
             )
         try:
@@ -451,12 +547,54 @@ def run_tikz(code: str, *, timeout: float = DEFAULT_TIMEOUT_SEC) -> RenderResult
                 f.write(jpeg)
             check_image(jpeg_path)
         except Exception as e:
-            return RenderResult(error=str(e), source=document, seconds=run.seconds)
-        return RenderResult(
+            return result(error=str(e), seconds=run.seconds)
+        return result(
             image_b64=base64.b64encode(jpeg).decode("utf-8"),
             pdf_bytes=pdf,
-            source=document,
             seconds=run.seconds,
         )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+# --- preflight ------------------------------------------------------------------------
+
+PREFLIGHT_TIKZ = r"""\documentclass[tikz,border=2pt]{standalone}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric,shapes.misc,decorations.pathreplacing}
+\usepackage{amsmath,amssymb}
+\begin{document}
+\begin{tikzpicture}\node[draw] (a) {$x$}; \node[draw, right=of a] (b) {b}; \draw[-{Stealth}] (a) -- (b);\end{tikzpicture}
+\end{document}
+"""
+
+_preflight_lock = threading.Lock()
+_preflight_cache: Dict[str, Optional[str]] = {}
+
+
+def tikz_preflight(isolation: Optional[str] = None) -> Optional[str]:
+    """None if TikZ diagrams can be compiled here, else what is missing.
+
+    Compiles a tiny standalone TikZ document the way diagrams are compiled
+    (same sandbox, same packages and libraries); cached per process.
+    """
+    level = isolation or configured_isolation_level()
+    with _preflight_lock:
+        if level in _preflight_cache:
+            return _preflight_cache[level]
+    if find_pdflatex() is None:
+        problem = "pdflatex was not found on PATH (install TeX Live or MacTeX)"
+    else:
+        result = run_tikz(PREFLIGHT_TIKZ, timeout=60, isolation=level)
+        if result.ok:
+            problem = None
+        else:
+            missing = re.findall(r"File `([^']+)' not found", result.error or "")
+            problem = (
+                "missing LaTeX file(s): " + ", ".join(sorted(set(missing)))
+                if missing
+                else "a test TikZ picture did not compile: "
+                + (result.error or "")[-800:]
+            )
+    with _preflight_lock:
+        _preflight_cache[level] = problem
+    return problem
