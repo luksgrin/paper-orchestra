@@ -36,6 +36,8 @@ Schema::
 
     [plotting]
     reference_dir = ""            # optional PaperBanana reference data
+    diagram_renderer = "matplotlib"   # or "tikz": draws diagrams from code
+                                      # when no [image] model is configured
 
     [literature]                  # optional; paper metadata sources, in order
     sources = ["arxiv", "openalex"]   # default: semantic_scholar first when
@@ -109,6 +111,11 @@ _TOP_KEYS = {
     "literature",
 }
 
+# Renderers for code-drawn diagrams (utils/diagram_renderers.py). The default
+# is PROVISIONAL, pending the owner's choice after comparing samples.
+DIAGRAM_RENDERERS = ("matplotlib", "tikz")
+DEFAULT_DIAGRAM_RENDERER = "matplotlib"
+
 # Paper metadata sources for the literature stage (utils/literature_sources.py).
 LITERATURE_SOURCES = ("semantic_scholar", "arxiv", "openalex")
 
@@ -131,6 +138,8 @@ class OrchestraConfig:
     image: Optional[Setting] = None
     image_explicit: bool = False  # an [image] section (or flag) was given
     reference_dir: Optional[str] = None
+    # None: DEFAULT_DIAGRAM_RENDERER (see diagram_renderer_name()).
+    diagram_renderer: Optional[str] = None
     # None: the default chain (depends on SEMANTIC_SCHOLAR_API_KEY).
     literature_sources: Optional[List[str]] = None
     source: str = "defaults"  # path of the file, or "defaults"
@@ -161,6 +170,10 @@ class OrchestraConfig:
             return ModelSpec(self.image.model, self.image.backend)
         return None
 
+    def diagram_renderer_name(self) -> str:
+        """How diagrams are drawn from code when no image model is set."""
+        return self.diagram_renderer or DEFAULT_DIAGRAM_RENDERER
+
     def resolved(self) -> dict:
         """Roles and image as (model, resolved backend): what runs."""
 
@@ -177,6 +190,7 @@ class OrchestraConfig:
             "image": describe(self.image_spec()),
             "max_concurrency": self.max_concurrency,
             "reference_dir": self.reference_dir,
+            "diagram_renderer": self.diagram_renderer_name(),
             "literature_sources": self.literature_sources,
             "source": self.source,
         }
@@ -198,6 +212,7 @@ class OrchestraConfig:
             ),
             "image_explicit": self.image_explicit,
             "reference_dir": self.reference_dir,
+            "diagram_renderer": self.diagram_renderer,
             "literature_sources": self.literature_sources,
             "source": self.source,
         }
@@ -218,6 +233,7 @@ class OrchestraConfig:
             ),
             image_explicit=bool(data.get("image_explicit")),
             reference_dir=data.get("reference_dir"),
+            diagram_renderer=data.get("diagram_renderer"),
             literature_sources=data.get("literature_sources"),
             source=data.get("source", "defaults"),
         )
@@ -304,10 +320,18 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
     plotting = data.get("plotting", {})
     if not isinstance(plotting, dict):
         raise ConfigError(f"{source}: [plotting] must be a table.")
-    _check_keys(plotting, {"reference_dir"}, f"{source}: [plotting]")
+    _check_keys(
+        plotting, {"reference_dir", "diagram_renderer"}, f"{source}: [plotting]"
+    )
     reference_dir = plotting.get("reference_dir") or None
     if reference_dir is not None and not isinstance(reference_dir, str):
         raise ConfigError(f"{source}: plotting.reference_dir must be a string.")
+    diagram_renderer = plotting.get("diagram_renderer")
+    if diagram_renderer is not None and diagram_renderer not in DIAGRAM_RENDERERS:
+        raise ConfigError(
+            f"{source}: plotting.diagram_renderer must be one of "
+            f"{', '.join(DIAGRAM_RENDERERS)}, got {diagram_renderer!r}."
+        )
 
     literature = data.get("literature", {})
     if not isinstance(literature, dict):
@@ -338,6 +362,7 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
         image=image,
         image_explicit=image_table is not None,
         reference_dir=reference_dir,
+        diagram_renderer=diagram_renderer,
         literature_sources=literature_sources,
         source=source,
     )
