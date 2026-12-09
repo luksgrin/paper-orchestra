@@ -209,8 +209,12 @@ def process_single_figure(
 
     # One repair attempt when the latest rendering failed (after the last
     # critic round, or with no critic rounds): the model gets the failed code
-    # and its error once more. At most one extra code call per figure.
-    if not last.ok and last.source and last.error:
+    # and its error once more. At most one extra code call per figure. Not
+    # when the critic accepted the last good version as it is.
+    accepted = bool(critic_history) and (
+        critic_history[-1]["suggestions"].strip() == "No changes needed."
+    )
+    if not last.ok and last.source and last.error and not (accepted and good):
         print(f"[{fig_id}] The latest rendering failed; asking for one repair...")
         try:
             repaired = render_figure(
