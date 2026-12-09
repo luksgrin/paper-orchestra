@@ -91,6 +91,8 @@ from methods.run_state import (  # noqa: F401  (re-exported for callers)
 )
 from utils import llm
 from utils.config import IMAGE_OPT_IN_HINT, OrchestraConfig, active_config
+from utils.os_sandbox import SandboxUnavailableError, resolve_isolation
+from utils.plot_sandbox import reset_used_isolation, tikz_preflight, used_isolation
 
 MAX_STAGE_ATTEMPTS = 3
 _SDE_OWNER_VAR = "_PAPER_ORCHESTRA_SET_SOURCE_DATE_EPOCH"
@@ -219,6 +221,9 @@ class Stage:
     outputs: Callable[[], List[str]]  # files relative to base_dir
     run: Callable[[], None]
     path_inputs: List[str] = field(default_factory=list)  # labels that are paths
+    # Extra facts recorded in the stage's run_state entry when it finishes
+    # (not hashed), e.g. which sandbox the figure code ran in.
+    record: Optional[Callable[[], dict]] = None
 
 
 class PaperPipeline:
@@ -347,10 +352,13 @@ class PaperPipeline:
                         # of the hash either way (it is cheap to rerun).
                         "diagram_renderer": c.diagram_renderer,
                         "max_critic_rounds": c.plotting_max_critic_rounds,
+                        # [plotting] sandbox is deliberately not here: the
+                        # isolation level does not change the rendered bytes.
                     },
                     path_inputs=["outline", "raw_materials"],
                     outputs=self.plotting_outputs,
                     run=self.run_plotting,
+                    record=lambda: {"figure_code_isolation": used_isolation()},
                 )
             )
         figure_inputs = (
@@ -461,6 +469,7 @@ class PaperPipeline:
     def run_plotting(self) -> None:
         c = self.config
         print("[DEBUG] Starting run_plotting_agent")
+        reset_used_isolation()
         PlottingAgent(
             model_name=c.plotting_model_name,
             image_model_name=c.image_model_name,
@@ -664,6 +673,7 @@ def _run_stage(state: RunState, stage: Stage, input_hash: str, summary: dict) ->
                     outputs=outputs,
                     finished_at=finished,
                     duration_sec=finished - started,
+                    **(stage.record() if stage.record else {}),
                 )
                 return "done"
             error = RuntimeError(f"stage outputs missing: {', '.join(missing)}")
@@ -768,6 +778,12 @@ def run_paper(config: PaperConfig) -> bool:
         state.update(status="failed", error=str(e))
         return False
 
+    problem = plotting_preflight(config)
+    if problem:
+        print(f"Error: {problem}")
+        state.update(status="failed", error=problem)
+        return False
+
     run_start = time.time()
     stages = {s.name: s for s in pipeline.stages()}
     order = [n for n in names if n in stages]
@@ -831,3 +847,30 @@ def _config_record(config: PaperConfig) -> dict:
         if isinstance(value, llm.ModelSpec):
             record[key] = str(value)
     return record
+
+
+def plotting_preflight(config: PaperConfig) -> Optional[str]:
+    """What prevents the plotting stage from running here, or None.
+
+    Checked once at start (cheap, cached) so that a missing TeX setup or an
+    unavailable required sandbox fails the run before any model call,
+    instead of degrading figures later.
+    """
+    if not config.use_plotting:
+        return None
+    level = active_config().sandbox_level()
+    try:
+        resolve_isolation(level)
+    except SandboxUnavailableError as e:
+        return str(e)
+    if config.image_model_name is False and config.diagram_renderer == "tikz":
+        missing = tikz_preflight(level)
+        if missing:
+            return (
+                "diagrams are drawn with TikZ ([plotting] diagram_renderer = "
+                f'"tikz", the default), but {missing}. Install a TeX '
+                "distribution with pdflatex, the standalone class and TikZ "
+                "(e.g. TeX Live or MacTeX), or set diagram_renderer = "
+                '"matplotlib" in the [plotting] section of paper-orchestra.toml.'
+            )
+    return None

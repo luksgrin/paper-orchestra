@@ -26,6 +26,8 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
+import shutil
+
 import pytest
 
 from tests.conftest import REPO_ROOT, openai_response
@@ -189,30 +191,57 @@ def test_image_opt_in_rules(monkeypatch):
     assert on.image_spec() == "flag-img"
 
 
+needs_pdflatex = pytest.mark.skipif(
+    shutil.which("pdflatex") is None, reason="needs pdflatex"
+)
+
+
+@pytest.mark.parametrize(
+    "renderer",
+    [
+        pytest.param(None, marks=needs_pdflatex, id="default-tikz"),
+        pytest.param("matplotlib", id="matplotlib"),
+    ],
+)
 def test_diagram_drawn_from_code_without_image_generation(
-    tmp_path, env, fake_latex, capsys
+    tmp_path, env, fake_latex, capsys, renderer
 ):
-    cfg.activate(cfg.OrchestraConfig(backend="fake", source="f.toml"))
+    cfg.activate(
+        cfg.OrchestraConfig(backend="fake", source="f.toml", diagram_renderer=renderer)
+    )
+    expected = renderer or cfg.DEFAULT_DIAGRAM_RENDERER
+    assert cfg.DEFAULT_DIAGRAM_RENDERER == "tikz"
     script = Script()
     backend = FakeBackend(script, images=lambda r, m: pytest.fail("no images"))
     llm.register_backend("fake", backend)
     base = _base_dir(tmp_path)
     assert _write(base, use_plotting=True)
     out = capsys.readouterr().out
-    assert "Diagram drawn from code (matplotlib)" in out
+    assert f"Diagram drawn from code ({expected})" in out
     assert not [c for c in backend.calls if c.kind == "image"]
-    assert script.answered["diagram_code"] == 1
+    label = "tikz_code" if expected == "tikz" else "diagram_code"
+    assert script.answered[label] == 1
     results = json.load(open(os.path.join(base, "plotting_results.json")))
     assert [r["figure_id"] for r in results] == ["Fig Acc", "Fig Method"]
     method = results[1]
-    assert method["renderer"] == "matplotlib"
+    assert method["renderer"] == expected
     assert method["image_path"] == "figures/fig_method.pdf"
     assert method["preview_path"] == "figures/fig_method.jpg"
-    assert method["source_path"] == "figures/fig_method_source.py"
-    assert results[0]["image_path"] == "figures/fig_acc.jpg"  # plots stay JPEG
+    ext = ".tex" if expected == "tikz" else ".py"
+    assert method["source_path"] == f"figures/fig_method_source{ext}"
+    # Plots are vector PDFs with a JPEG preview too.
+    assert results[0]["image_path"] == "figures/fig_acc.pdf"
+    assert results[0]["preview_path"] == "figures/fig_acc.jpg"
     figures = os.path.join(base, "latex_writeup", "figures")
     info = json.load(open(os.path.join(figures, "info.json")))
-    assert [f["name"] for f in info] == ["fig_acc.jpg", "fig_method.pdf"]
+    assert [f["name"] for f in info] == ["fig_acc.pdf", "fig_method.pdf"]
+    assert os.path.exists(os.path.join(figures, "fig_acc.jpg"))  # preview
+    stage = _state(base)["stages"]["plotting"]
+    assert stage["figure_code_isolation"] and set(stage["figure_code_isolation"]) <= {
+        "sandbox-exec",
+        "bwrap",
+        "process",
+    }
     assert open(os.path.join(figures, "fig_method.pdf"), "rb").read(5) == b"%PDF-"
     assert os.path.exists(os.path.join(figures, "fig_method.jpg"))  # preview
     assert os.path.exists(os.path.join(base, "final_paper.pdf"))
@@ -620,6 +649,7 @@ def test_refinement_runs_on_the_openai_backend(openai_client, tmp_path, monkeypa
 # --- image generation: every entry point is opt-in --------------------------------
 
 
+@needs_pdflatex
 def test_defaults_draw_diagrams_from_code(tmp_path, env, fake_latex):
     """No config file and the default (Gemini-heuristic) setup: no image model
     is used implicitly; the diagram is drawn from code instead."""
@@ -680,7 +710,7 @@ def test_paper_banana_default_does_not_generate_images(fake):
         [ANSWERS["diagram_code"]],
         images=["SHOULD-NOT-BE-USED"],
     )
-    cfg.activate(cfg.OrchestraConfig())
+    cfg.activate(cfg.OrchestraConfig(diagram_renderer="matplotlib"))
     image = generate_figure_visuals("diagram", "boxes and arrows")
     assert image and base64.b64decode(image)[:2] == b"\xff\xd8"  # JPEG
     assert [c.kind for c in backend.calls] == ["text"]
@@ -698,7 +728,9 @@ def test_resume_of_a_run_with_implicit_images_turns_them_off(
     stages = _run_with(tmp_path, images, use_plotting=True)
     assert stages["plotting"]["attempts"] == 1
 
-    cfg.activate(cfg.OrchestraConfig())  # no config file: built-in defaults
+    # No image model configured (the renderer is set only so that this test
+    # does not need pdflatex).
+    cfg.activate(cfg.OrchestraConfig(diagram_renderer="matplotlib"))
     backend = FakeBackend(Script(), images=lambda r, m: pytest.fail("no images"))
     llm.register_backend("fake", backend)
     base = _base_dir(tmp_path)

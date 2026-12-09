@@ -139,8 +139,13 @@ judge = {_value(s["judge"])}
 # figure agents work without examples.
 # reference_dir = "../PaperBanana"
 # How diagrams are drawn from code when there is no [image] section:
-# "matplotlib" or "tikz" (compiled with pdflatex).
-# diagram_renderer = "matplotlib"
+# "tikz" (default; compiled with pdflatex, needs the standalone class and
+# TikZ from a TeX Live or MacTeX install) or "matplotlib".
+# diagram_renderer = "tikz"
+# Isolation of the model-written figure code: "auto" (default; OS sandbox
+# when available: sandbox-exec on macOS, bwrap on Linux), "os" (required)
+# or "process" (separate process only).
+# sandbox = "auto"
 
 [literature]
 # Where the literature stage looks up paper metadata (title match, authors,

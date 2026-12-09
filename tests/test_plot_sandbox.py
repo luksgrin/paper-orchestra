@@ -140,11 +140,12 @@ def test_only_the_figure_comes_back_and_the_scratch_dir_is_removed(tmp_path):
         f"open({str(outside)!r}, 'w').write('x')\n"
         "plt.plot([1, 2])\n"
     )
-    result = run_matplotlib(code)
+    result = run_matplotlib(code, isolation="process")
     assert result.ok and result.pdf_bytes is None
     assert base64.b64decode(result.image_b64)[:2] == b"\xff\xd8"
     assert _scratch_dirs() == before  # nothing left behind
-    # Not prevented, only not copied back (documented limit).
+    # Not prevented at process level, only not copied back (documented
+    # limit; the OS sandbox prevents it, see test_os_sandbox.py).
     assert outside.exists()
 
 
