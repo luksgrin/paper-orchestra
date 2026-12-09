@@ -159,6 +159,10 @@ Without a key, Semantic Scholar answered 1 of 48 requests (HTTP 429 otherwise), 
 - Order: with `SEMANTIC_SCHOLAR_API_KEY`, Semantic Scholar, arXiv, OpenAlex; without it, arXiv, then OpenAlex (unauthenticated Semantic Scholar is left out). Configurable in `[literature] sources`, part of the literature stage's input hash.
 - Records carry their source; a paper's arXiv id and DOI collapse preprint and published versions into one entry; unknown citation counts stay unknown (null), never zero; successes are cached per source.
 - BibTeX: special characters escaped; arXiv preprints as `@misc` with `eprint`; compiled against the bundled `.bst` files in the tests.
+- Title match (all sources): title similarity alone above 70, and every content word of each title's core in the other (an acronym prefix or subtitle may differ); the year only ranks matches. Chosen on hand-labelled real results: it removed both wrong matches seen (Tiny ImageNet accepted as ILSVRC; a different journal paper) at the cost of two dubious-or-renamed titles.
+- Published versions: an arXiv record is cited as its conference or journal version when OpenAlex (by arXiv DOI, free) has a published location, or arXiv's DOI or journal-ref names one, with matching titles and a publication before the cutoff. The cutoff filter keeps using the earliest public date (arXiv v1); the arXiv id stays as `eprint`.
+- Venue names: a table of ML/CV/NLP venues maps verbose or doubled names to one canonical name; unknown venues keep theirs. "Last, First" author names become "First Last".
+- `OPENALEX_API_KEY` (optional, free) raises the OpenAlex budget 10x; sent as a bearer header, never logged or hashed.
 
 ## Phases
 
