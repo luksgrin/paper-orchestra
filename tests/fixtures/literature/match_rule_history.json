@@ -1,0 +1,75 @@
+{
+ "about": "Real (candidate title, search result) pairs from a run of the synthetic paper, labelled by hand. old_rule_accepted is the rule before 2026-12 (similarity, +10 for a matching year, above 70), kept as history only; new_rule_accepted is the current rule.",
+ "pairs": [
+  {
+   "query": "DIST: Knowledge Distillation from a Stronger Teacher",
+   "query_year": 2022,
+   "result_title": "Knowledge Distillation from a Stronger Teacher",
+   "result_year": 2022,
+   "source": "openalex",
+   "correct_by_hand": true,
+   "old_rule_accepted": true,
+   "new_rule_accepted": true
+  },
+  {
+   "query": "Data-Efficient Early Knowledge Distillation for Vision Transformers (DearKD)",
+   "query_year": 2022,
+   "result_title": "DearKD: Data-Efficient Early Knowledge Distillation for Vision Transformers",
+   "result_year": 2022,
+   "source": "arxiv",
+   "correct_by_hand": true,
+   "old_rule_accepted": true,
+   "new_rule_accepted": true
+  },
+  {
+   "query": "Drawing Early-Bird Tickets: Toward More Efficient Training of Deep Networks",
+   "query_year": 2020,
+   "result_title": "Drawing Early-Bird Tickets: Towards More Efficient Training of Deep Networks",
+   "result_year": 2019,
+   "source": "arxiv",
+   "correct_by_hand": true,
+   "old_rule_accepted": true,
+   "new_rule_accepted": true
+  },
+  {
+   "query": "MaskedKD: Efficient Distillation of Vision Transformers (arXiv 2302.10494)",
+   "query_year": 2023,
+   "result_title": "The Role of Masking for Efficient Supervised Knowledge Distillation of Vision Transformers",
+   "result_year": 2023,
+   "source": "arxiv",
+   "correct_by_hand": true,
+   "old_rule_accepted": true,
+   "new_rule_accepted": false
+  },
+  {
+   "query": "Teacher-Student Relationship Gap: Improved Knowledge Distillation via Teacher Assistant",
+   "query_year": 2020,
+   "result_title": "Improved Knowledge Distillation via Teacher Assistant",
+   "result_year": 2020,
+   "source": "openalex",
+   "correct_by_hand": true,
+   "old_rule_accepted": true,
+   "new_rule_accepted": false
+  },
+  {
+   "query": "Tiny ImageNet Visual Recognition Challenge",
+   "query_year": 2015,
+   "result_title": "ImageNet Large Scale Visual Recognition Challenge",
+   "result_year": 2014,
+   "source": "openalex",
+   "correct_by_hand": false,
+   "old_rule_accepted": true,
+   "new_rule_accepted": false
+  },
+  {
+   "query": "Knowledge Distillation via Token-level Relationship Graph (arXiv 2306.12442)",
+   "query_year": 2023,
+   "result_title": "Knowledge Distillation via Token-Level Relationship Graph Based on the Big Data Technologies",
+   "result_year": 2024,
+   "source": "openalex",
+   "correct_by_hand": false,
+   "old_rule_accepted": true,
+   "new_rule_accepted": false
+  }
+ ]
+}

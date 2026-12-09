@@ -15,6 +15,7 @@
 import warnings
 import os
 import random
+import re
 import requests
 import threading
 import time
@@ -265,7 +266,7 @@ S2_SEARCH_FIELDS = (
     "title,authors,venue,year,abstract,citationCount,journal,publicationDate,"
     "externalIds,url"
 )
-MATCH_THRESHOLD = 70  # accepted when the score (+10 for a matching year) is above
+MATCH_THRESHOLD = 70  # title similarity must be above this (see match_results)
 
 # Lookup outcomes (S2Lookup.reason).
 FOUND = "found"
@@ -330,47 +331,87 @@ def s2_lookup(
         return S2Lookup(None, ERROR, str(e))
 
 
+_STOPWORDS = {
+    "a", "an", "the", "of", "for", "in", "on", "and", "to", "with", "via",
+    "by", "is", "are", "from", "at", "as", "or", "do", "does", "be",
+}  # fmt: skip
+
+
+def _title_words(title: str) -> set:
+    """Content words of a title, lowercased, with a plural "s" dropped."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    return {
+        w[:-1] if len(w) > 3 and w.endswith("s") else w
+        for w in words
+        if w not in _STOPWORDS
+    }
+
+
+def _core_title(title: str) -> str:
+    """The part of "Prefix: Rest" that names the work: Rest when the prefix
+    is an acronym or short name (at most two words, "DearKD: ..."), else the
+    part before the colon (a subtitle follows). Other titles are unchanged."""
+    parts = [p.strip() for p in title.split(":")]
+    if len(parts) != 2:
+        return title
+    head, tail = parts
+    return tail if len(head.split()) <= 2 else head
+
+
+def titles_agree(query: str, candidate: str) -> bool:
+    """Every content word of each title's core appears in the other title.
+    Rejects a match that drops a distinguishing word ("Tiny ImageNet ..." vs
+    "ImageNet Large Scale ...") or adds one ("... Based on the Big Data
+    Technologies"), while allowing an acronym prefix or a subtitle."""
+    q_words, c_words = _title_words(query), _title_words(candidate)
+    return _title_words(_core_title(query)) <= c_words and (
+        _title_words(_core_title(candidate)) <= q_words
+    )
+
+
 def match_results(
     title_query: str, year_hint: Optional[int], cutoff_date: Optional[str], results
 ) -> S2Lookup:
-    """The acceptance rule shared by every metadata source: the best result
-    by title similarity (+10 when the year matches the hint) among those
-    published before the cutoff, accepted when its score is above
-    MATCH_THRESHOLD. Results are dicts with title, year and publicationDate."""
+    """The acceptance rule shared by every metadata source. A result matches
+    when its title similarity alone is above MATCH_THRESHOLD and the titles
+    agree word for word (titles_agree); among the matches published before
+    the cutoff, the highest similarity wins, +10 when the year equals the
+    hint (the year ranks matches, it never makes one). Results are dicts with
+    title, year and publicationDate."""
     if not results:
         return S2Lookup(None, NO_MATCH, "no search results")
 
     best_match = None
-    highest_ratio = 0
-    best_excluded = 0  # best score among results after the cutoff date
+    best_rank = -1
+    excluded = False  # a match published after the cutoff
     best_seen = (0, None)
 
     for r in results:
         if not r.get("title"):
             continue
         ratio = fuzz_ratio(title_query.lower(), r["title"].lower())
-        if year_hint and r.get("year") == year_hint:
-            ratio += 10
         if ratio > best_seen[0]:
             best_seen = (ratio, r["title"])
-        if not _is_date_valid(r.get("publicationDate"), r.get("year"), cutoff_date):
-            best_excluded = max(best_excluded, ratio)
+        if ratio <= MATCH_THRESHOLD or not titles_agree(title_query, r["title"]):
             continue
-
-        if ratio > highest_ratio:
-            highest_ratio = ratio
+        if not _is_date_valid(r.get("publicationDate"), r.get("year"), cutoff_date):
+            excluded = True
+            continue
+        rank = ratio + (10 if year_hint and r.get("year") == year_hint else 0)
+        if rank > best_rank:
+            best_rank = rank
             best_match = r
 
-    if highest_ratio > MATCH_THRESHOLD:
+    if best_match is not None:
         return S2Lookup(best_match, FOUND)
-    if best_excluded > MATCH_THRESHOLD:
+    if excluded:
         return S2Lookup(None, AFTER_CUTOFF, f"published after {cutoff_date}")
     if best_seen[1] is None:
         return S2Lookup(None, NO_MATCH, "no titled results")
     return S2Lookup(
         None,
         BELOW_THRESHOLD,
-        f"best: {best_seen[1]!r} (score {best_seen[0]})",
+        f"best: {best_seen[1]!r} (similarity {best_seen[0]})",
     )
 
 
