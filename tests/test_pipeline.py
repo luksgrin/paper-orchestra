@@ -131,7 +131,13 @@ def classify(req) -> str:
         pb.PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT: "plot_code",
         pb.PLOT_CRITIC_AGENT_SYSTEM_PROMPT: "critic",
         pb.DIAGRAM_CRITIC_AGENT_SYSTEM_PROMPT: "critic",
+        pb.DIAGRAM_CODE_PLANNER_AGENT_SYSTEM_PROMPT: "plan",
+        pb.DIAGRAM_CODE_STYLIST_AGENT_SYSTEM_PROMPT: "style",
     }
+    from utils.diagram_renderers import get_renderer
+
+    plot_labels[get_renderer("matplotlib").system_prompt] = "diagram_code"
+    plot_labels[get_renderer("tikz").system_prompt] = "tikz_code"
     if first in plot_labels:
         return plot_labels[first]
     if "Please provide the final caption" in first:
@@ -155,6 +161,13 @@ ANSWERS = {
     "critic": '{"critic_suggestions": "No changes needed.", '
     '"revised_description": "No changes needed."}',
     "caption": "A caption.",
+    "diagram_code": "```python\nimport matplotlib.pyplot as plt\n"
+    "fig, ax = plt.subplots(figsize=(6, 3))\n"
+    "ax.add_patch(plt.Rectangle((0.1, 0.3), 0.3, 0.4, fill=False))\n"
+    "ax.text(0.25, 0.5, 'Student', ha='center')\nax.axis('off')\n```",
+    "tikz_code": "```latex\n\\documentclass[tikz,border=6pt]{standalone}\n"
+    "\\begin{document}\\begin{tikzpicture}\\node[draw] {Student};"
+    "\\end{tikzpicture}\\end{document}\n```",
 }
 
 

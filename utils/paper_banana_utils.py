@@ -13,17 +13,16 @@
 # limitations under the License.
 
 import base64
-import io
-import re
 import os
 import json
-import matplotlib.pyplot as plt
 import json_repair
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 
 from utils import llm
-from utils.config import IMAGE_OPT_IN_HINT, active_config, model_for
+from utils.config import active_config, model_for
+from utils.diagram_renderers import get_renderer
 from utils.llm import LLMRequest, Part, identity_parse
+from utils.plot_sandbox import RenderResult, extract_code, run_matplotlib
 
 cur_dir = os.path.dirname(os.path.realpath(__file__))
 # Default location of the PaperBanana reference data, used when
@@ -143,6 +142,19 @@ To help you understand the task better, and grasp the principles for generating 
 Your description should be as detailed as possible. Semantically, clearly describe each element and their connections. Formally, include various details such as background style (typically pure white or very light pastel), colors, line thickness, icon styles, etc. Remember: vague or unclear specifications will only make the generated figure worse, not better.
 """
 
+# Used instead of the two prompts above for diagrams that are drawn from code
+# (no image-generation model configured): the description must be something
+# a program can draw.
+DIAGRAM_CODE_PLANNER_AGENT_SYSTEM_PROMPT = """
+I am working on a task: given the 'Methodology' section of a paper and the caption of the desired figure, produce a method diagram that will be drawn by a program (matplotlib or TikZ code), not painted by an image model. I will input the text of the 'Methodology' section and the figure caption; your output should be a detailed description of a diagram that effectively represents the method and that such code can draw.
+
+To help you understand the task better, I may also provide several example figures. Learn from their structure and layout; they may contain elements code cannot draw.
+
+** IMPORTANT: **
+The diagram must be built only from elements code can draw: rectangles and rounded boxes, circles, simple polygons, straight or elbowed arrows, brackets, dashed group outlines, short text labels and simple math. No icons, pictures, 3D effects, textures or gradients.
+Describe the layout precisely: the rows or columns, which element sits left of, right of, above or below which, how elements are grouped, and every arrow with its source, target and label. Give the exact text of every label (keep labels short), a colour for each kind of element as a HEX code, and line styles. Use a white background. Do not include a figure title.
+"""
+
 PLOT_PLANNER_AGENT_SYSTEM_PROMPT = """
 I am working on a task: given the raw data (typically in tabular or json format) and a visual intent of the desired plot, automatically generate a corresponding statistical plot that are both accurate and aesthetically pleasing. I will input the raw data and the plot visual intent, and your output should be a detailed description of an illustrative plot that effectively represents the data.  Note that your description should include all the raw data points to be plotted.
 
@@ -174,6 +186,29 @@ Note that you should primary focus on the detailed description and style guideli
 3.  **Respect Diversity:** Different domains have different styles. If the input describes a specific style (e.g., illustrative for agents) that works well, keep it.
 4.  **Enrich Details:** If the input is plain, enrich it with specific visual attributes (colors, fonts, line styles, layout adjustments) defined in the guidelines.
 5.  **Handle Icons with Care:** Be cautious when modifying icons as they may carry specific semantic meanings. Some icons have conventional technical meanings (e.g., snowflake = frozen/non-trainable, flame = trainable) - when encountering such icons, reference the original methodology section to verify their intent before making changes. However, purely decorative or symbolic icons can be freely enhanced and beautified. For examples, agent papers often use cute 2D robot avatars to represent agents.
+
+## OUTPUT
+Output ONLY the final polished Detailed Description. Do not include any conversational text or explanations.
+"""
+
+DIAGRAM_CODE_STYLIST_AGENT_SYSTEM_PROMPT = """
+## ROLE
+You are a Lead Visual Designer for top-tier AI conferences (e.g., NeurIPS 2025).
+
+## TASK
+A planner has written a detailed description of a method diagram that will be drawn by a program (matplotlib or TikZ code). Refine its visual design using the provided style guidelines so that the drawn diagram is clean and publication-ready.
+
+## INPUT DATA
+-   **Detailed Description**: [The preliminary description of the diagram]
+-   **Style Guidelines**: [NeurIPS 2025 Style Guidelines]
+-   **Methodology Section**: [Contextual content from the methodology section]
+-   **Diagram Caption**: [Target diagram caption]
+
+**Crucial Instructions:**
+1.  **Preserve Semantic Content:** Do NOT change the elements, their connections or the logic of the diagram; only refine its presentation. You may shorten labels that are too long to fit in a box.
+2.  **Stay Drawable:** Use only rectangles and rounded boxes, circles, simple polygons, arrows, brackets, dashed group outlines, short text and simple math. Do not add icons, pictures, 3D effects, textures or gradients.
+3.  **Make the Layout Explicit:** Keep or add the relative placement of every element, consistent spacing and alignment, and enough room for every label.
+4.  **Specify the Style:** Give HEX colours per element kind (a restrained palette), line widths, dashed vs solid lines, and font sizes. Use a white background and no figure title.
 
 ## OUTPUT
 Output ONLY the final polished Detailed Description. Do not include any conversational text or explanations.
@@ -299,37 +334,25 @@ Provide your response strictly in the following JSON format.
 # ==========================================
 
 
+def render_plot_code(code_text: str) -> RenderResult:
+    """Runs the plot code from a model answer in the sandbox
+    (utils/plot_sandbox.py: separate process, scratch directory, stripped
+    environment, timeout). The image is the current figure as a 300 dpi JPEG,
+    as the in-process worker produced it."""
+    code = extract_code(code_text, ("python", "py"))
+    result = run_matplotlib(code)
+    if result.error:
+        print(f"Error executing plot code: {result.error[-500:]}")
+    return result
+
+
 def execute_plot_code_worker(code_text: str) -> str:
+    """Plot code from a model answer -> the figure as base64 JPEG, or None.
+
+    Kept for callers of the old in-process worker; the code now runs in the
+    sandbox (see render_plot_code).
     """
-    Independent plot code execution worker:
-    1. Extract code
-    2. Execute plotting
-    3. Return JPEG as Base64 string
-    """
-    match = re.search(r"```python(.*?)```", code_text, re.DOTALL)
-    code_clean = match.group(1).strip() if match else code_text.strip()
-
-    plt.switch_backend("Agg")
-    plt.close("all")
-    plt.rcdefaults()
-
-    try:
-        exec_globals = {}
-        exec(code_clean, exec_globals)
-        if plt.get_fignums():
-            buf = io.BytesIO()
-            plt.savefig(buf, format="jpeg", bbox_inches="tight", dpi=300)
-            plt.close("all")
-
-            buf.seek(0)
-            img_bytes = buf.read()
-            return base64.b64encode(img_bytes).decode("utf-8")
-        else:
-            return None
-
-    except Exception as e:
-        print(f"Error executing plot code: {e}")
-        return None
+    return render_plot_code(code_text).image_b64
 
 
 # ==========================================
@@ -470,9 +493,12 @@ def predict_figure_content(
     examples: List[Dict],
     model_name: str = None,
     reference_dir: str = None,
+    code_rendered: bool = False,
 ) -> str:
     """
     Predicts the detailed figure description using LLM and few-shot examples.
+    ``code_rendered``: the diagram will be drawn from code, not by an image
+    model, so the description has to be drawable.
     """
     model_name = _plotting_model(model_name)
     if task_name == "plot":
@@ -480,7 +506,11 @@ def predict_figure_content(
         content_label = "Plot Raw Data"
         visual_intent_label = "Visual Intent of the Desired Plot"
     else:
-        system_prompt = DIAGRAM_PLANNER_AGENT_SYSTEM_PROMPT
+        system_prompt = (
+            DIAGRAM_CODE_PLANNER_AGENT_SYSTEM_PROMPT
+            if code_rendered
+            else DIAGRAM_PLANNER_AGENT_SYSTEM_PROMPT
+        )
         content_label = "Methodology Section"
         visual_intent_label = "Diagram Caption"
 
@@ -533,6 +563,7 @@ def style_figure_content(
     figure_desc: str,
     model_name: str = None,
     reference_dir: str = None,
+    code_rendered: bool = False,
 ) -> str:
     """
     Refines the basic figure description into a professionally styled description.
@@ -542,7 +573,11 @@ def style_figure_content(
         system_prompt = PLOT_STYLIST_AGENT_SYSTEM_PROMPT
         context_labels = ["Raw Data", "Visual Intent of the Desired Plot"]
     else:
-        system_prompt = DIAGRAM_STYLIST_AGENT_SYSTEM_PROMPT
+        system_prompt = (
+            DIAGRAM_CODE_STYLIST_AGENT_SYSTEM_PROMPT
+            if code_rendered
+            else DIAGRAM_STYLIST_AGENT_SYSTEM_PROMPT
+        )
         context_labels = ["Methodology Section", "Diagram Caption"]
 
     style_guide_path = os.path.join(
@@ -578,9 +613,12 @@ def critique_and_revise_figure(
     base64_image: str,
     round_idx: int,
     model_name: str = None,
+    render_error: Optional[str] = None,
 ) -> Tuple[str, str]:
     """
     Critiques the generated figure and provides revised descriptions.
+    ``render_error``: why the last rendering produced no image (shown to the
+    critic in place of the image).
     """
     model_name = _plotting_model(model_name)
     if task_name == "plot":
@@ -602,11 +640,13 @@ def critique_and_revise_figure(
             Part.image(data=base64.b64decode(base64_image), mime_type="image/jpeg")
         )
     else:
-        parts.append(
-            Part.text_part(
-                "\n[SYSTEM NOTICE] The plot image could not be generated based on the current description (likely due to invalid code). Please check the description for errors (e.g., syntax issues, missing data) and provide a revised version."
+        notice = "\n[SYSTEM NOTICE] The plot image could not be generated based on the current description (likely due to invalid code). Please check the description for errors (e.g., syntax issues, missing data) and provide a revised version."
+        if render_error:
+            notice += (
+                "\nThe rendering failed with this error (last lines):\n"
+                + render_error[-2000:]
             )
-        )
+        parts.append(Part.text_part(notice))
 
     user_prompt = f"\nDetailed Description: {figure_desc}\n{context_labels[0]}: {raw_content}\n{context_labels[1]}: {description}\nYour Output:"
     parts.append(Part.text_part(user_prompt))
@@ -637,52 +677,108 @@ def critique_and_revise_figure(
     return revised_description, critic_suggestions
 
 
+def _plot_code_prompt(figure_description, previous: Optional[RenderResult]):
+    prompt = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Only provide the code without any explanations. Code:"
+    if previous is not None and previous.error and previous.source:
+        prompt += (
+            "\n\nThe previous code for this plot failed. Fix the problem and "
+            "return the complete corrected code.\nPrevious code:\n```python\n"
+            f"{previous.source}\n```\nError:\n{previous.error[-2000:]}\n"
+        )
+    return prompt
+
+
+def render_figure(
+    task_name: str,
+    figure_description: str,
+    model_name: str = None,
+    image_model_name=None,
+    aspect_ratio: str = "16:9",
+    diagram_renderer: str = None,
+    previous: Optional[RenderResult] = None,
+) -> RenderResult:
+    """Renders a figure from its description.
+
+    Plots: the model writes matplotlib code, run in the sandbox. Diagrams:
+    with an image model configured, image generation (as before); otherwise
+    the model writes code for ``diagram_renderer`` ("matplotlib" or "tikz",
+    default from [plotting] diagram_renderer), drawn in the sandbox.
+    ``image_model_name``: None = as configured, False = off. ``previous``:
+    the last rendering of this figure; when it failed, its code and error are
+    sent back so the model can fix them.
+    """
+    model_name = _plotting_model(model_name)
+    if task_name == "plot":
+        response_dict = llm.generate(
+            LLMRequest(
+                parts=[
+                    Part.text_part(PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT),
+                    Part.text_part(_plot_code_prompt(figure_description, previous)),
+                ],
+                parser=identity_parse,
+            ),
+            model=model_name,
+        )
+        return render_plot_code(response_dict["parsed_response"])
+
+    if image_model_name is None:
+        spec = active_config().image_spec()
+        image_model_name = spec if spec is not None else False
+    if image_model_name is not False:
+        prompt_text = f"Render an image based on the following detailed description: {figure_description}\n Note that do not include figure titles in the image. Diagram: "
+        image = llm.generate_image(
+            prompt_text,
+            model=image_model_name,
+            aspect_ratio=aspect_ratio,
+            system=DIAGRAM_VISUALIZER_AGENT_SYSTEM_PROMPT,
+        )
+        return RenderResult(
+            image_b64=image,
+            error=None if image else "The image model returned no image.",
+        )
+
+    renderer = get_renderer(diagram_renderer or active_config().diagram_renderer_name())
+    failed = previous is not None and previous.error and previous.source
+    response_dict = llm.generate(
+        LLMRequest(
+            parts=[
+                Part.text_part(renderer.system_prompt),
+                Part.text_part(
+                    renderer.code_prompt(
+                        figure_description,
+                        aspect_ratio,
+                        previous_code=previous.source if failed else None,
+                        previous_error=previous.error if failed else None,
+                    )
+                ),
+            ],
+            parser=identity_parse,
+        ),
+        model=model_name,
+    )
+    result = renderer.render(response_dict["parsed_response"])
+    if result.error:
+        print(f"Diagram rendering ({renderer.name}) failed: {result.error[-500:]}")
+    return result
+
+
 def generate_figure_visuals(
     task_name: str,
     figure_description: str,
     model_name: str = None,
     image_model_name=None,
     aspect_ratio: str = "16:9",
+    diagram_renderer: str = None,
 ) -> str:
     """
-    Generates the figure based on the task type.
+    Generates the figure based on the task type; returns base64 JPEG or None.
+    (See render_figure, which also returns the error and the vector PDF.)
     """
-    model_name = _plotting_model(model_name)
-    if task_name == "plot":
-        prompt_text = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Only provide the code without any explanations. Code:"
-        response_dict = llm.generate(
-            LLMRequest(
-                parts=[
-                    Part.text_part(PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT),
-                    Part.text_part(prompt_text),
-                ],
-                parser=identity_parse,
-            ),
-            model=model_name,
-        )
-        code_text = response_dict["parsed_response"]
-        base64_img = execute_plot_code_worker(code_text)
-        return base64_img
-    else:
-        # Image generation is opt-in: None means "as configured", False
-        # means off. Off, a diagram cannot be drawn (until code-rendered
-        # diagrams exist), so None is returned like a failed generation.
-        if image_model_name is None:
-            spec = active_config().image_spec()
-            image_model_name = spec if spec is not None else False
-        if image_model_name is False:
-            print(
-                "Warning: image generation is not configured, so the diagram "
-                "cannot be rendered. " + IMAGE_OPT_IN_HINT
-            )
-            return None
-
-        # Prompt for diagram image generation
-        prompt_text = f"Render an image based on the following detailed description: {figure_description}\n Note that do not include figure titles in the image. Diagram: "
-
-        return llm.generate_image(
-            prompt_text,
-            model=image_model_name,
-            aspect_ratio=aspect_ratio,
-            system=DIAGRAM_VISUALIZER_AGENT_SYSTEM_PROMPT,
-        )
+    return render_figure(
+        task_name,
+        figure_description,
+        model_name=model_name,
+        image_model_name=image_model_name,
+        aspect_ratio=aspect_ratio,
+        diagram_renderer=diagram_renderer,
+    ).image_b64

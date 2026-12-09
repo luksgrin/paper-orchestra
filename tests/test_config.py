@@ -15,6 +15,7 @@
 """paper-orchestra.toml: parsing, precedence, init, per-role routing, image
 opt-in, stage invalidation, the concurrency cap and the OpenAI PDF fallback."""
 
+import base64
 import json
 import os
 import re
@@ -188,25 +189,40 @@ def test_image_opt_in_rules(monkeypatch):
     assert on.image_spec() == "flag-img"
 
 
-def test_diagram_skipped_without_image_generation(tmp_path, env, fake_latex, capsys):
+def test_diagram_drawn_from_code_without_image_generation(
+    tmp_path, env, fake_latex, capsys
+):
     cfg.activate(cfg.OrchestraConfig(backend="fake", source="f.toml"))
-    backend = FakeBackend(Script(), images=lambda r, m: pytest.fail("no images"))
+    script = Script()
+    backend = FakeBackend(script, images=lambda r, m: pytest.fail("no images"))
     llm.register_backend("fake", backend)
     base = _base_dir(tmp_path)
     assert _write(base, use_plotting=True)
     out = capsys.readouterr().out
-    assert "WARNING: skipping figure 'Fig Method'" in out
-    assert "image generation is not configured" in out
-    # The warning says how to turn images on.
-    assert "[image]" in out and 'model = "gemini-3-pro-image-preview"' in out
-    assert "paper-orchestra init --backend gemini" in out
+    assert "Diagram drawn from code (matplotlib)" in out
     assert not [c for c in backend.calls if c.kind == "image"]
+    assert script.answered["diagram_code"] == 1
     results = json.load(open(os.path.join(base, "plotting_results.json")))
-    assert [r["figure_id"] for r in results] == ["Fig Acc"]
-    info = json.load(open(os.path.join(base, "latex_writeup", "figures", "info.json")))
-    assert [f["name"] for f in info] == ["fig_acc.jpg"]
+    assert [r["figure_id"] for r in results] == ["Fig Acc", "Fig Method"]
+    method = results[1]
+    assert method["renderer"] == "matplotlib"
+    assert method["image_path"] == "figures/fig_method.pdf"
+    assert method["preview_path"] == "figures/fig_method.jpg"
+    assert method["source_path"] == "figures/fig_method_source.py"
+    assert results[0]["image_path"] == "figures/fig_acc.jpg"  # plots stay JPEG
+    figures = os.path.join(base, "latex_writeup", "figures")
+    info = json.load(open(os.path.join(figures, "info.json")))
+    assert [f["name"] for f in info] == ["fig_acc.jpg", "fig_method.pdf"]
+    assert open(os.path.join(figures, "fig_method.pdf"), "rb").read(5) == b"%PDF-"
+    assert os.path.exists(os.path.join(figures, "fig_method.jpg"))  # preview
     assert os.path.exists(os.path.join(base, "final_paper.pdf"))
     assert _state(base)["models"].get("image") is None
+    # The section writer saw both figures (the diagram through its preview).
+    section = [r for r in backend.requests if classify(r) == "section"][0]
+    assert [p.path.rsplit("/", 1)[-1] for p in section.parts if p.kind == "image"] == [
+        "fig_acc.jpg",
+        "fig_method.jpg",
+    ]
 
 
 # --- per-role routing ----------------------------------------------------------------
@@ -604,17 +620,18 @@ def test_refinement_runs_on_the_openai_backend(openai_client, tmp_path, monkeypa
 # --- image generation: every entry point is opt-in --------------------------------
 
 
-def test_defaults_with_gemini_backend_skip_diagrams(tmp_path, env, fake_latex, capsys):
-    """No config file and the default (Gemini-heuristic) setup: the Gemini
-    image model is not used implicitly any more."""
+def test_defaults_draw_diagrams_from_code(tmp_path, env, fake_latex):
+    """No config file and the default (Gemini-heuristic) setup: no image model
+    is used implicitly; the diagram is drawn from code instead."""
     cfg.activate(cfg.OrchestraConfig())  # the built-in defaults
     backend = FakeBackend(Script(), images=lambda r, m: pytest.fail("no images"))
     llm.register_backend("fake", backend)  # env routes every role to it
     base = _base_dir(tmp_path)
     assert _write(base, use_plotting=True)
-    assert "WARNING: skipping figure 'Fig Method'" in capsys.readouterr().out
     assert not [c for c in backend.calls if c.kind == "image"]
-    assert _state(base)["stages"]["plotting"]["inputs"]["image_model"] is None
+    inputs = _state(base)["stages"]["plotting"]["inputs"]
+    assert inputs["image_model"] is None
+    assert inputs["diagram_renderer"] == cfg.DEFAULT_DIAGRAM_RENDERER
 
 
 def test_library_callers_default_to_no_images(monkeypatch):
@@ -656,14 +673,17 @@ def test_explicit_image_model_argument_turns_images_on():
     assert resolved.image_model_name.backend == "gemini"
 
 
-def test_paper_banana_default_does_not_generate_images(fake, capsys):
+def test_paper_banana_default_does_not_generate_images(fake):
     from utils.paper_banana_utils import generate_figure_visuals
 
-    backend = fake(images=["SHOULD-NOT-BE-USED"])
+    backend = fake(
+        [ANSWERS["diagram_code"]],
+        images=["SHOULD-NOT-BE-USED"],
+    )
     cfg.activate(cfg.OrchestraConfig())
-    assert generate_figure_visuals("diagram", "boxes and arrows") is None
-    assert backend.calls == []
-    assert "image generation is not configured" in capsys.readouterr().out
+    image = generate_figure_visuals("diagram", "boxes and arrows")
+    assert image and base64.b64decode(image)[:2] == b"\xff\xd8"  # JPEG
+    assert [c.kind for c in backend.calls] == ["text"]
 
 
 def test_resume_of_a_run_with_implicit_images_turns_them_off(
@@ -686,14 +706,14 @@ def test_resume_of_a_run_with_implicit_images_turns_them_off(
     assert _write(base, use_plotting=True)
     out = capsys.readouterr().out
     assert "NOTICE: this run used image generation (img-model)" in out
-    assert "WARNING: skipping figure 'Fig Method'" in out
+    assert "drawn from code (matplotlib)" in out
     assert not [c for c in backend.calls if c.kind == "image"]
     state = _state(base)
     assert state["stages"]["plotting"]["attempts"] == 2
     assert state["stages"]["outline"]["attempts"] == 1
     assert "image" not in state["models"]
     results = json.load(open(os.path.join(base, "plotting_results.json")))
-    assert [r["figure_id"] for r in results] == ["Fig Acc"]
+    assert [r["renderer"] for r in results] == ["matplotlib", "matplotlib"]
 
 
 def test_recorded_default_config_has_no_image_model():

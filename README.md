@@ -146,11 +146,12 @@ model = "gemini-3-pro-image-preview"
 
 [plotting]
 reference_dir = "../PaperBanana"   # optional few-shot reference data for figures
+diagram_renderer = "matplotlib"    # or "tikz": draws diagrams from code without [image]
 ```
 
 - A model of `"default"` (or `""`) lets an agent-CLI backend use its own default model; the `gemini` and `openai` backends need an explicit name.
 - Command-line flags win over the file: `--writer_model_name`, `--reflection_model_name`, `--plotting_model_name`, `--fast_model_name`, `--image_model_name` (turns image generation on) and `--backend` (applies to every role; `[image]` keeps its own backend).
-- Image generation is opt-in, whatever the backend: it runs only with an `[image]` section (the `paper-orchestra init --backend gemini` template has one) or `--image_model_name`. Without it, plots are still drawn from code, but figures planned as diagrams are skipped with a warning and the paper is written without them. This includes runs with no config file: the Gemini image model is no longer used implicitly, and a resumed run that used it is told so and redoes its plotting without it.
+- Image generation is opt-in, whatever the backend: it runs only with an `[image]` section (the `paper-orchestra init --backend gemini` template has one) or `--image_model_name`. Without it, figures planned as diagrams are drawn from model-written code instead (see *Figures* below), like plots. This includes runs with no config file: the Gemini image model is no longer used implicitly, and a resumed run that used it is told so and redoes its plotting without it.
 - The resolved models are printed at start and recorded in `run_state.json`. Changing a role's model or backend reruns the stages that use it when you resume; a resumed run without a config file keeps the configuration it started with.
 
 ### Running with a coding-agent CLI (no API key)
@@ -185,6 +186,16 @@ uv run paper-orchestra --raw_materials_dir <dir> --latex_template_dir cvpr2025 -
 - The API-key backends (`gemini`, `openai`) are the stable alternative.
 
 **Live check.** `PAPER_ORCHESTRA_LIVE_TESTS=1 uv run pytest tests/test_agent_cli_live.py` makes three small calls each through `claude` and `opencode`.
+
+### Figures (`--use_plotting true`)
+Plots are drawn from matplotlib code the plotting model writes. Diagrams use the `[image]` model when one is configured; otherwise they are drawn from code too, by the renderer chosen with `[plotting] diagram_renderer`:
+
+- `matplotlib` (the current default, provisional): boxes, arrows and labels drawn with matplotlib.
+- `tikz`: a TikZ picture compiled with `pdflatex` (the `standalone` class and TikZ are in a standard TeX Live install, which the pipeline needs anyway).
+
+Code-drawn diagrams are saved as vector PDFs (`figures/<id>.pdf`) with a JPEG preview and their source code next to them. When the code fails, the error is shown to the plotting model, which then fixes it.
+
+The generated code runs in a separate process (`utils/plot_sandbox.py`): a fresh scratch directory as working directory, a time limit, an environment without your API keys or tokens, CPU and file-size limits, and only the finished image copied back; LaTeX runs without shell escape and cannot read or write files above its directory. This keeps accidents and leaked secrets out, but it is **not a security boundary**: the code runs as your user, can read your files and use the network. Run the pipeline on materials you trust.
 
 ### Resuming a run
 A run records its progress in `<output_dir>/run_state.json` and caches every model call in `<output_dir>/.llm_cache/`. Re-running the same command with the same `--output_dir` resumes it: finished stages whose inputs are unchanged are skipped, and the interrupted stage replays its completed model calls from the cache instead of calling the model again. A stage is rerun (with every stage after it) when its inputs change: the raw materials, the template, a model name, the backend, or the agent and prompt code it uses. A resumed run keeps its original `--research_cutoff` unless you pass one.

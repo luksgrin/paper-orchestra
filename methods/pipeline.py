@@ -114,6 +114,8 @@ STAGE_SOURCES = {
     "plotting": [
         "methods/agents/plotting_agent.py",
         "utils/paper_banana_utils.py",
+        "utils/diagram_renderers.py",
+        "utils/plot_sandbox.py",
     ],
     "section_writing": [
         "methods/agents/section_writing_agent.py",
@@ -152,6 +154,9 @@ class PaperConfig:
     max_reflections: int = 3
     fast_model_name: Optional[str] = None
     reference_dir: Optional[str] = None
+    # "matplotlib" or "tikz": draws diagrams when image generation is off;
+    # None: [plotting] diagram_renderer (or its default).
+    diagram_renderer: Optional[str] = None
     # Paper metadata sources in order; None: the default chain.
     literature_sources: Optional[List[str]] = None
 
@@ -186,6 +191,7 @@ def resolve_models(config: "PaperConfig", llm_config: OrchestraConfig) -> "Paper
         fast_model_name=pick("fast", config.fast_model_name),
         image_model_name=image if image is not None else False,
         reference_dir=config.reference_dir or llm_config.reference_dir,
+        diagram_renderer=config.diagram_renderer or llm_config.diagram_renderer_name(),
         literature_sources=config.literature_sources or llm_config.literature_sources,
     )
 
@@ -337,6 +343,9 @@ class PaperPipeline:
                         ),
                         "image_backend": self._backend(c.image_model_name),
                         "reference_dir": c.reference_dir,
+                        # Only used when there is no image model, but part
+                        # of the hash either way (it is cheap to rerun).
+                        "diagram_renderer": c.diagram_renderer,
                         "max_critic_rounds": c.plotting_max_critic_rounds,
                     },
                     path_inputs=["outline", "raw_materials"],
@@ -407,7 +416,12 @@ class PaperPipeline:
         try:
             with open(self.plotting_results, "r", encoding="utf-8") as f:
                 results = json.load(f)
-            outputs += [r["image_path"] for r in results if r.get("image_path")]
+            for r in results:
+                outputs += [
+                    r[key]
+                    for key in ("image_path", "preview_path", "source_path")
+                    if r.get(key)
+                ]
         except (OSError, ValueError):
             pass
         return outputs
@@ -452,6 +466,7 @@ class PaperPipeline:
             image_model_name=c.image_model_name,
             max_critic_rounds=c.plotting_max_critic_rounds,
             reference_dir=c.reference_dir,
+            diagram_renderer=c.diagram_renderer,
         ).run(
             outline_json_path=self.outline_v0,
             raw_materials_dir=self.materials_dir,
@@ -480,6 +495,17 @@ class PaperPipeline:
                     if osp.exists(src_plot):
                         os.makedirs(osp.dirname(dst_plot), exist_ok=True)
                         shutil.copy(src_plot, dst_plot)
+                        # A vector figure's raster preview (same stem, .jpg),
+                        # which the section writer shows to the model.
+                        if plot_obj.get("preview_path"):
+                            src_prev = osp.join(self.base_dir, plot_obj["preview_path"])
+                            if osp.exists(src_prev):
+                                shutil.copy(
+                                    src_prev,
+                                    osp.join(
+                                        self.latex_writeup_dir, plot_obj["preview_path"]
+                                    ),
+                                )
                         figures_info.append(
                             {
                                 "name": osp.basename(dst_plot),
@@ -708,7 +734,7 @@ def run_paper(config: PaperConfig) -> bool:
             f"NOTICE: this run used image generation ({previous_image['model']}), "
             "but image generation is not configured now. The plotting stage and "
             "those after it run again, and figures planned as diagrams are "
-            "skipped. " + IMAGE_OPT_IN_HINT
+            f"drawn from code ({config.diagram_renderer}). " + IMAGE_OPT_IN_HINT
         )
 
     pipeline = PaperPipeline(config)

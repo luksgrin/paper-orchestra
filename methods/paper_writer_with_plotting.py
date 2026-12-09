@@ -50,7 +50,8 @@ def write_single_paper(
     with ``image_model_name`` None it runs only if the configuration has an
     [image] section; passing a model name turns it on with that model (and
     the [image] backend, if one is configured); False turns it off. Without
-    it, figures planned as diagrams are skipped with a warning.
+    it, figures planned as diagrams are drawn from code ([plotting]
+    diagram_renderer).
     """
     return run_paper(
         PaperConfig(

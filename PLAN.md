@@ -111,11 +111,11 @@ Each agent swaps `types.Part` construction and `call_gemini_*` for `LLMRequest` 
 ### 4. Plotting without image generation
 
 - Explicit opt-in: the `[image]` section of `paper-orchestra.toml` (or `--image_model_name`). Absent means no image generation; until the code path below exists, figures planned as diagrams are then skipped with a warning (done).
-- When absent, `generate_figure_visuals` sends diagrams down a code path as well: the model writes matplotlib code for the diagram (boxes, arrows, labels), executed by the existing `execute_plot_code_worker`.
-- The diagram prompt needs a code-oriented variant; the critic loop is unchanged because it only looks at the rendered image.
+- When absent, diagrams go down a code path as well (done): the model writes code for the diagram, drawn by the renderer chosen with `[plotting] diagram_renderer` (`matplotlib` or `tikz`); both give a PDF for the paper and a JPEG for the critic and the section writer.
+- The planner and stylist have code-oriented diagram variants that describe only drawable elements (done); the critic loop is unchanged because it only looks at the rendered image. A failed render's error goes to the critic and back into the next code request.
 - The few-shot retrieval and styling steps stay as they are.
 - Compare matplotlib against TikZ for diagrams on the synthetic fixture. TikZ compiles with the TeX install the pipeline already needs and matches the paper's fonts; the cost is a compile step per critic round and more fragile model output. Pick one as the default after the comparison.
-- `execute_plot_code_worker` stops using in-process `exec`. Generated code runs in a child Python process whose working directory is a fresh scratch folder, with a timeout, a stripped environment (no API keys) and only the output image copied back.
+- `execute_plot_code_worker` stops using in-process `exec` (done): generated code runs in a child Python process whose working directory is a fresh scratch folder, with a timeout that kills the process group, an allowlisted environment (no API keys), POSIX resource limits, seeded RNGs, and only the checked output image copied back. LaTeX runs the same way, with `-no-shell-escape` and kpathsea's paranoid file access.
 
 ### 5. Resumable runs
 
@@ -168,7 +168,8 @@ Without a key, Semantic Scholar answered 1 of 48 requests (HTTP 429 otherwise), 
 
 Status:
 - **Done:** 0 (spike), 1 (packaging), 2 (provider interface), 3 (resumable runs), 4–5 (`claude-code` backend, with web search and file input), 7 (`opencode` and `codex` backends; `codex` is built from its documentation and has never been run).
-- **Remaining:** 6 (plotting sandbox and code-rendered diagrams), 8 (prompt revision), 9 (docs).
+- **In review:** 6. Built: the plot sandbox (`utils/plot_sandbox.py`), code-rendered diagrams with two renderers (`utils/diagram_renderers.py`: matplotlib and TikZ, chosen by `[plotting] diagram_renderer`), render errors fed back to the model. Open: the default renderer (provisionally matplotlib) is the owner's call after comparing samples; the full keyless `--use_plotting true` run is not done yet.
+- **Remaining:** 8 (prompt revision), 9 (docs).
 
 | # | Deliverable | Verified by |
 |---|---|---|
@@ -197,4 +198,4 @@ Phases 1–3 do not depend on any agent CLI. Each phase lands as its own pull re
 - **Subscription use** (what the vendors publish; not legal advice). The `claude-code` backend runs the unmodified `claude` binary with the user's own login and is meant for personal runs that the user starts and watches. Anthropic's headless documentation says `--bare`, which accepts only an API key, will become the default for `claude -p` in a future release; the keyless path may then need an opt-out flag, or may stop working. Anthropic prohibits using a Claude subscription through opencode or other third-party tools, and this project does not do that. OpenAI's documentation recommends API keys for automated `codex exec`. The API-key backends (`gemini`, `openai`) are the stable alternative.
 - **Cache staleness.** The call cache keys on the full request, so a prompt edit invalidates only the affected calls; the stage manifest must hash prompts too, or an edited prompt would be skipped.
 - **Keyless metadata limits.** OpenAlex's keyless budget (about 100 searches a day per IP address, shared with anyone browsing openalex.org from it) runs out after about one paper's worth of arXiv misses; arXiv covers preprints only. Both services may change their terms.
-- **Sandbox strength.** A subprocess with a scratch directory and stripped environment stops accidents and casual damage, not a determined escape. Stronger isolation (for example `sandbox-exec` or a container) is an option if needed.
+- **Sandbox strength.** A subprocess with a scratch directory and stripped environment stops accidents and casual damage, not a determined escape: the code runs as the user, can read the user's files, write outside its scratch folder and use the network, and macOS does not enforce a memory limit. Stronger isolation (for example `sandbox-exec`, `bwrap` or a container around `run_sandboxed`) is an option if needed.
