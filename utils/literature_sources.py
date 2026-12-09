@@ -36,6 +36,7 @@ abstract, citationCount (None when unknown), journal ({"name", "volume",
 journalRef.
 """
 
+import os
 import re
 import threading
 import xml.etree.ElementTree as ET
@@ -45,7 +46,8 @@ from typing import Callable, Dict, List, Optional
 
 from utils import llm
 from utils import scholar_utils as su
-from utils.scholar_utils import S2Lookup, match_results
+from utils.scholar_utils import S2Lookup, fuzz_ratio, match_results
+from utils.venues import normalize_author, normalize_venue, venue_in_text
 
 SEMANTIC_SCHOLAR = "semantic_scholar"
 ARXIV = "arxiv"
@@ -222,8 +224,20 @@ OPENALEX_INTERVAL = 0.2
 OPENALEX_MAX_WAIT = 30.0
 OPENALEX_SELECT = (
     "id,doi,display_name,publication_year,publication_date,cited_by_count,"
-    "abstract_inverted_index,primary_location,type,ids,authorships,biblio"
+    "abstract_inverted_index,primary_location,locations,type,ids,authorships,"
+    "biblio"
 )
+# Optional free key (10x the keyless daily budget). Sent as a bearer token,
+# one of the two ways the OpenAlex docs specify ("Authorization: Bearer"),
+# so it never appears in a URL; never printed, logged or hashed.
+OPENALEX_KEY_ENV = "OPENALEX_API_KEY"
+
+
+def _openalex_key() -> Optional[str]:
+    return os.environ.get(OPENALEX_KEY_ENV) or None
+
+
+print(f"OpenAlex API key: {'set' if _openalex_key() else 'not set'}")
 _openalex_budget_spent = threading.Event()
 
 
@@ -247,6 +261,9 @@ def _openalex_get(url, params) -> su.S2Response:
         host=OPENALEX_HOST,
         interval=OPENALEX_INTERVAL,
         max_total_wait=OPENALEX_MAX_WAIT,
+        headers=(
+            {"Authorization": f"Bearer {_openalex_key()}"} if _openalex_key() else {}
+        ),
         timeout=30,
         give_up=_openalex_give_up,
     )
@@ -263,6 +280,36 @@ def reconstruct_abstract(inverted: Optional[Dict[str, List[int]]]) -> str:
     return " ".join(positions[p] for p in sorted(positions))
 
 
+def published_version(w: Dict) -> Optional[Dict]:
+    """The published (journal or conference) version of an OpenAlex work:
+    {"venue", "venueType", "year", "date", "doi"}, or None when it cannot be
+    established: no location marked as the published version of a journal or
+    conference source, or the work itself is typed as a preprint (its year
+    would then be the preprint's)."""
+    if w.get("type") == "preprint":
+        return None
+    for loc in [w.get("primary_location")] + list(w.get("locations") or []):
+        src = (loc or {}).get("source") or {}
+        if (
+            loc
+            and loc.get("version") == "publishedVersion"
+            and src.get("type") in ("journal", "conference")
+            and src.get("display_name")
+        ):
+            venue, kind = normalize_venue(src["display_name"])
+            doi = _norm_doi(w.get("doi"))
+            if doi and doi.startswith("10.48550/"):  # arXiv's own DOI
+                doi = None
+            return {
+                "venue": venue,
+                "venueType": kind or src["type"],
+                "year": w.get("publication_year"),
+                "date": w.get("publication_date"),
+                "doi": doi,
+            }
+    return None
+
+
 def parse_openalex_work(w: Dict) -> Dict:
     loc = w.get("primary_location") or {}
     src = loc.get("source") or {}
@@ -273,13 +320,22 @@ def parse_openalex_work(w: Dict) -> Dict:
         or arxiv_id_of((w.get("ids") or {}).get("arxiv"))
         or arxiv_id_of(loc.get("landing_page_url"))
     )
-    if src_type == "repository" or w.get("type") == "preprint":
-        venue_type = "preprint"
-    elif src_type in ("journal", "conference"):
-        venue_type = src_type
+    published = published_version(w)
+    if published is not None:
+        # Cite the published version even when the primary location is a
+        # repository.
+        venue_type = published["venueType"]
+        venue = published["venue"]
     else:
-        venue_type = None
-    venue = src.get("display_name") or ("arXiv" if arxiv_id else None)
+        if src_type == "repository" or w.get("type") == "preprint":
+            venue_type = "preprint"
+        elif src_type in ("journal", "conference"):
+            venue_type = src_type
+        else:
+            venue_type = None
+        venue = normalize_venue(src.get("display_name"))[0] or (
+            "arXiv" if arxiv_id else None
+        )
     biblio = w.get("biblio") or {}
     pages = None
     if biblio.get("first_page"):
@@ -289,7 +345,7 @@ def parse_openalex_work(w: Dict) -> Dict:
     return {
         "title": " ".join((w.get("display_name") or "").split()),
         "authors": [
-            {"name": (a.get("author") or {}).get("display_name")}
+            {"name": normalize_author((a.get("author") or {}).get("display_name"))}
             for a in w.get("authorships") or []
             if (a.get("author") or {}).get("display_name")
         ],
@@ -304,7 +360,10 @@ def parse_openalex_work(w: Dict) -> Dict:
             else None
         ),
         "externalIds": {"ArXiv": arxiv_id, "DOI": doi},
-        "url": f"https://doi.org/{doi}" if doi else w.get("id"),
+        # The publisher's page when known, else the OpenAlex record.
+        "url": f"https://doi.org/{doi}"
+        if doi
+        else (loc.get("landing_page_url") or w.get("id")),
         "source": OPENALEX,
         "venueType": venue_type,
         "citationCountSource": OPENALEX
@@ -329,14 +388,27 @@ def openalex_lookup(title: str, year_hint=None, cutoff_date=None) -> S2Lookup:
         return S2Lookup(None, su.ERROR, f"OpenAlex: {e}")
 
 
-def openalex_citation_count(doi: str) -> Optional[int]:
-    """cited_by_count of the OpenAlex work with this DOI (a singleton lookup:
-    free, not counted against the daily budget), or None."""
-    rsp = _openalex_get(f"{OPENALEX_URL}/doi:{doi}", {"select": "cited_by_count"})
-    if rsp.status != "ok":
+OPENALEX_WORK_SELECT = (
+    "id,doi,display_name,type,publication_year,publication_date,"
+    "cited_by_count,primary_location,locations"
+)
+
+
+def openalex_work_by_doi(doi: str) -> Optional[Dict]:
+    """The OpenAlex work with this DOI (a singleton lookup: free, not counted
+    against the daily budget) as {"title", "citationCount", "published"},
+    or None. OpenAlex merges a preprint with its published version, so an
+    arXiv DOI often leads to the conference or journal paper."""
+    rsp = _openalex_get(f"{OPENALEX_URL}/doi:{doi}", {"select": OPENALEX_WORK_SELECT})
+    if rsp.status != "ok" or not isinstance(rsp.data, dict):
         return None
-    count = (rsp.data or {}).get("cited_by_count")
-    return count if isinstance(count, int) else None
+    w = rsp.data
+    count = w.get("cited_by_count")
+    return {
+        "title": " ".join((w.get("display_name") or "").split()),
+        "citationCount": count if isinstance(count, int) else None,
+        "published": published_version(w),
+    }
 
 
 # --- the chain --------------------------------------------------------------------
@@ -460,7 +532,7 @@ class SourceChain:
             if result.paper is not None:
                 problem = accept(result.paper) if accept else None
                 if problem is None:
-                    paper = self._complete(result.paper)
+                    paper = self._complete(result.paper, cutoff)
                     attempts.append((source, su.FOUND, "", queried))
                     self.stats[(source, su.FOUND)] += 1
                     return ChainResult(paper, su.FOUND, attempts)
@@ -471,25 +543,82 @@ class SourceChain:
         reason = next((r for r in _REASON_ORDER if r in reasons), su.NO_MATCH)
         return ChainResult(None, reason, attempts)
 
-    def _complete(self, paper: Dict) -> Dict:
-        """Adds a citation count from OpenAlex (by DOI, free) to a record
-        that has none, e.g. from arXiv. The count's origin is recorded."""
-        if paper.get("citationCount") is not None or OPENALEX not in self.order:
+    def _work(self, doi: str) -> Optional[Dict]:
+        if OPENALEX not in self.order or OPENALEX in self.disabled:
+            return None
+        return llm.cache.memoize_json(
+            "openalex_works", ["work_by_doi", doi], lambda: openalex_work_by_doi(doi)
+        )
+
+    def _complete(self, paper: Dict, cutoff: Optional[str] = None) -> Dict:
+        """For a preprint record (e.g. from arXiv): the citation count from
+        OpenAlex by DOI (free), and the published version when one can be
+        established, cited instead of the preprint (see published_for)."""
+        if (
+            paper.get("citationCount") is not None
+            and paper.get("venueType") != "preprint"
+        ):
             return paper
         ids = paper.get("externalIds") or {}
-        doi = ids.get("DOI") or (
-            f"10.48550/arxiv.{ids['ArXiv']}" if ids.get("ArXiv") else None
-        )
-        if not doi or OPENALEX in self.disabled:
-            return paper
-        count = llm.cache.memoize_json(
-            "openalex_counts",
-            ["cited_by_count", doi],
-            lambda: openalex_citation_count(doi),
-        )
-        if count is not None:
-            paper = dict(paper, citationCount=count, citationCountSource=OPENALEX)
+        arxiv_doi = f"10.48550/arxiv.{ids['ArXiv']}" if ids.get("ArXiv") else None
+        key_doi = arxiv_doi or ids.get("DOI")
+        work = self._work(key_doi) if key_doi else None
+        if (
+            paper.get("citationCount") is None
+            and work
+            and work["citationCount"] is not None
+        ):
+            paper = dict(
+                paper,
+                citationCount=work["citationCount"],
+                citationCountSource=OPENALEX,
+            )
+        if paper.get("venueType") == "preprint":
+            published = self.published_for(paper, work, cutoff)
+            if published is not None:
+                paper = apply_published(paper, published)
         return paper
+
+    def published_for(self, paper, work, cutoff) -> Optional[Dict]:
+        """The published version of a preprint record, or None. Tried in
+        order, and only accepted when the titles agree (score >= 90):
+        1. the OpenAlex work behind the arXiv DOI (OpenAlex merges versions);
+        2. the OpenAlex work behind the journal DOI that arXiv lists;
+        3. a known venue and year named in arXiv's journal-ref.
+        A version published after the cutoff is ignored: the preprint was what
+        existed then."""
+        title = (paper.get("title") or "").lower()
+
+        def same_title(other):
+            return fuzz_ratio(title, (other or "").lower()) >= 90
+
+        found = None
+        if work and work.get("published") and same_title(work["title"]):
+            found = dict(work["published"], via="openalex")
+        doi = (paper.get("externalIds") or {}).get("DOI")
+        if found is None and doi and not doi.startswith("10.48550/"):
+            other = self._work(doi)
+            if other and other.get("published") and same_title(other["title"]):
+                found = dict(other["published"], via="openalex (arXiv DOI)")
+        if found is None:
+            named = venue_in_text(paper.get("journalRef"))
+            if named:
+                venue, kind, year = named
+                found = {
+                    "venue": venue,
+                    "venueType": kind,
+                    "year": year,
+                    "date": None,
+                    "doi": doi if doi and not doi.startswith("10.48550/") else None,
+                    "via": "arXiv journal-ref",
+                }
+        if found is None or not found.get("venue") or not found.get("year"):
+            return None
+        if cutoff and not su._is_date_valid(
+            found.get("date") or f"{found['year']}-12-31", None, cutoff
+        ):
+            return None
+        return found
 
     def summary_lines(self) -> List[str]:
         """Per-source outcome counts, one line per source in chain order."""
@@ -503,6 +632,30 @@ class SourceChain:
             )
             lines.append(f"{SOURCE_LABELS[source]}: {parts}")
         return lines
+
+
+def apply_published(paper: Dict, published: Dict) -> Dict:
+    """The record cited as its published version. publicationDate keeps the
+    earliest public (preprint) date, which the cutoff filter uses; year,
+    venue and entry type follow the published version; the arXiv id stays."""
+    ids = dict(paper.get("externalIds") or {})
+    if published.get("doi"):
+        ids["DOI"] = published["doi"]
+    kind = published["venueType"]
+    return dict(
+        paper,
+        venue=published["venue"],
+        venueType=kind,
+        year=published["year"],
+        journal=(
+            {"name": published["venue"], "volume": None, "pages": None}
+            if kind == "journal"
+            else None
+        ),
+        externalIds=ids,
+        publishedVia=published.get("via"),
+        preprintYear=paper.get("year"),
+    )
 
 
 def reset_state() -> None:

@@ -30,6 +30,7 @@ from utils.llm import LLMRequest, Part, parse_gemini_latex_results
 from utils import scholar_utils
 from utils import literature_sources as sources
 from utils.bibtex import bibtex_entry
+from utils.venues import normalize_author, normalize_venue
 
 # Why a discovery candidate did not end up in the paper list.
 DROP_REASONS = {
@@ -44,8 +45,14 @@ DROP_REASONS = {
     scholar_utils.ERROR: "error",
 }
 # Outcomes that the same (title, year, cutoff) would get again: not re-queried
-# when a later candidate repeats the title.
-_FINAL_MISSES = {scholar_utils.NO_MATCH, scholar_utils.BELOW_THRESHOLD}
+# when a later candidate repeats the title (a repeat would spend searches,
+# e.g. of OpenAlex's small keyless budget, for the same answer).
+_FINAL_MISSES = {
+    scholar_utils.NO_MATCH,
+    scholar_utils.BELOW_THRESHOLD,
+    scholar_utils.AFTER_CUTOFF,
+    sources.NO_ABSTRACT,
+}
 # Consecutive lookups rate-limited after all retries before the run stops
 # querying a source (see utils.literature_sources.SourceChain).
 MAX_CONSECUTIVE_RATE_LIMITED = 5
@@ -101,6 +108,8 @@ class PaperData(BaseModel):
     doi: Optional[str] = None
     url: Optional[str] = None
     journal_ref: Optional[str] = None
+    # How the published version was established (None: as found).
+    published_via: Optional[str] = None
 
 
 class WriterOutput(BaseModel):
@@ -493,10 +502,14 @@ class HybridLiteratureAgent:
                     data.get("authors", []), data.get("year"), data["title"]
                 ),
                 title=data["title"],
-                authors=[a["name"] for a in data.get("authors", []) if a.get("name")],
+                authors=[
+                    normalize_author(a["name"])
+                    for a in data.get("authors", [])
+                    if a.get("name")
+                ],
                 # (Semantic Scholar records without a venue have always been
                 # labelled arXiv; other sources say so only with an arXiv id.)
-                venue=data.get("venue")
+                venue=normalize_venue(data.get("venue"))[0]
                 or (
                     "arXiv"
                     if ids.get("ArXiv")
@@ -527,6 +540,7 @@ class HybridLiteratureAgent:
                 doi=(ids.get("DOI") or "").lower() or None,
                 url=data.get("url"),
                 journal_ref=data.get("journalRef"),
+                published_via=data.get("publishedVia"),
             )
 
             final_norm_title = self._normalize_title(full_obj.title)

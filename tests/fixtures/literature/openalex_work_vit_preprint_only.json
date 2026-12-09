@@ -1,0 +1,79 @@
+{
+ "id": "https://openalex.org/W3094502228",
+ "doi": "https://doi.org/10.48550/arxiv.2010.11929",
+ "display_name": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+ "type": "preprint",
+ "publication_year": 2020,
+ "publication_date": "2020-10-22",
+ "cited_by_count": 73125,
+ "primary_location": {
+  "id": "pmh:oai:arXiv.org:2010.11929",
+  "doi": "https://doi.org/10.48550/arxiv.2010.11929",
+  "is_oa": true,
+  "landing_page_url": "http://arxiv.org/abs/2010.11929",
+  "pdf_url": "https://arxiv.org/pdf/2010.11929",
+  "source": {
+   "id": "https://openalex.org/S4306400194",
+   "display_name": "arXiv",
+   "issn_l": "2331-8422",
+   "issn": [
+    "2331-8422"
+   ],
+   "is_oa": true,
+   "is_in_doaj": false,
+   "is_core": false,
+   "is_suspected_hijacked": false,
+   "listed_in": [],
+   "host_organization": "https://openalex.org/I4402554005",
+   "host_organization_name": "arXiv",
+   "host_organization_lineage": [
+    "https://openalex.org/I4402554005"
+   ],
+   "host_organization_lineage_names": [],
+   "type": "repository"
+  },
+  "license": null,
+  "license_id": null,
+  "version": "submittedVersion",
+  "is_accepted": false,
+  "is_published": false,
+  "raw_source_name": null,
+  "raw_type": "text"
+ },
+ "locations": [
+  {
+   "id": "pmh:oai:arXiv.org:2010.11929",
+   "doi": "https://doi.org/10.48550/arxiv.2010.11929",
+   "is_oa": true,
+   "landing_page_url": "http://arxiv.org/abs/2010.11929",
+   "pdf_url": "https://arxiv.org/pdf/2010.11929",
+   "source": {
+    "id": "https://openalex.org/S4306400194",
+    "display_name": "arXiv",
+    "issn_l": "2331-8422",
+    "issn": [
+     "2331-8422"
+    ],
+    "is_oa": true,
+    "is_in_doaj": false,
+    "is_core": false,
+    "is_suspected_hijacked": false,
+    "listed_in": [],
+    "host_organization": "https://openalex.org/I4402554005",
+    "host_organization_name": "arXiv",
+    "host_organization_lineage": [
+     "https://openalex.org/I4402554005"
+    ],
+    "host_organization_lineage_names": [],
+    "type": "repository"
+   },
+   "license": null,
+   "license_id": null,
+   "version": "submittedVersion",
+   "is_accepted": false,
+   "is_published": false,
+   "raw_source_name": null,
+   "raw_type": "text"
+  }
+ ]
+}
