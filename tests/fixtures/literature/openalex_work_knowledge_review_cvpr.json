@@ -1,0 +1,157 @@
+{
+ "id": "https://openalex.org/W3177196641",
+ "doi": "https://doi.org/10.1109/cvpr46437.2021.00497",
+ "display_name": "Distilling Knowledge via Knowledge Review",
+ "type": "conference-paper",
+ "publication_year": 2021,
+ "publication_date": "2021-06-01",
+ "cited_by_count": 898,
+ "primary_location": {
+  "id": "doi:10.1109/cvpr46437.2021.00497",
+  "doi": "https://doi.org/10.1109/cvpr46437.2021.00497",
+  "is_oa": false,
+  "landing_page_url": "https://doi.org/10.1109/cvpr46437.2021.00497",
+  "pdf_url": null,
+  "source": {
+   "id": "https://openalex.org/S4210176548",
+   "display_name": "IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings - IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings",
+   "issn_l": "1063-6919",
+   "issn": [
+    "1063-6919",
+    "2332-564X",
+    "2575-7075"
+   ],
+   "is_oa": false,
+   "is_in_doaj": false,
+   "is_core": false,
+   "is_suspected_hijacked": false,
+   "listed_in": [
+    "norway-1"
+   ],
+   "host_organization": "https://openalex.org/P4310319808",
+   "host_organization_name": "Institute of Electrical and Electronics Engineers",
+   "host_organization_lineage": [
+    "https://openalex.org/P4310319808"
+   ],
+   "host_organization_lineage_names": [
+    "Institute of Electrical and Electronics Engineers"
+   ],
+   "type": "conference"
+  },
+  "license": null,
+  "license_id": null,
+  "version": "publishedVersion",
+  "is_accepted": true,
+  "is_published": true,
+  "raw_source_name": "2021 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)",
+  "raw_type": "proceedings-article"
+ },
+ "locations": [
+  {
+   "id": "doi:10.1109/cvpr46437.2021.00497",
+   "doi": "https://doi.org/10.1109/cvpr46437.2021.00497",
+   "is_oa": false,
+   "landing_page_url": "https://doi.org/10.1109/cvpr46437.2021.00497",
+   "pdf_url": null,
+   "source": {
+    "id": "https://openalex.org/S4210176548",
+    "display_name": "IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings - IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings",
+    "issn_l": "1063-6919",
+    "issn": [
+     "1063-6919",
+     "2332-564X",
+     "2575-7075"
+    ],
+    "is_oa": false,
+    "is_in_doaj": false,
+    "is_core": false,
+    "is_suspected_hijacked": false,
+    "listed_in": [
+     "norway-1"
+    ],
+    "host_organization": "https://openalex.org/P4310319808",
+    "host_organization_name": "Institute of Electrical and Electronics Engineers",
+    "host_organization_lineage": [
+     "https://openalex.org/P4310319808"
+    ],
+    "host_organization_lineage_names": [
+     "Institute of Electrical and Electronics Engineers"
+    ],
+    "type": "conference"
+   },
+   "license": null,
+   "license_id": null,
+   "version": "publishedVersion",
+   "is_accepted": true,
+   "is_published": true,
+   "raw_source_name": "2021 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)",
+   "raw_type": "proceedings-article"
+  },
+  {
+   "id": "pmh:oai:arXiv.org:2104.09044",
+   "doi": "https://doi.org/10.48550/arxiv.2104.09044",
+   "is_oa": true,
+   "landing_page_url": "http://arxiv.org/abs/2104.09044",
+   "pdf_url": "https://arxiv.org/pdf/2104.09044",
+   "source": {
+    "id": "https://openalex.org/S4306400194",
+    "display_name": "arXiv",
+    "issn_l": "2331-8422",
+    "issn": [
+     "2331-8422"
+    ],
+    "is_oa": true,
+    "is_in_doaj": false,
+    "is_core": false,
+    "is_suspected_hijacked": false,
+    "listed_in": [],
+    "host_organization": "https://openalex.org/I4402554005",
+    "host_organization_name": "arXiv",
+    "host_organization_lineage": [
+     "https://openalex.org/I4402554005"
+    ],
+    "host_organization_lineage_names": [],
+    "type": "repository"
+   },
+   "license": null,
+   "license_id": null,
+   "version": "submittedVersion",
+   "is_accepted": false,
+   "is_published": false,
+   "raw_source_name": null,
+   "raw_type": "text"
+  },
+  {
+   "id": "pmh:oai:repository.hkust.edu.hk:1783.1-140770",
+   "doi": null,
+   "is_oa": false,
+   "landing_page_url": "http://repository.hkust.edu.hk/ir/Record/1783.1-140770",
+   "pdf_url": null,
+   "source": {
+    "id": "https://openalex.org/S4306401796",
+    "display_name": "Rare & Special e-Zone (The Hong Kong University of Science and Technology)",
+    "issn_l": null,
+    "issn": null,
+    "is_oa": false,
+    "is_in_doaj": false,
+    "is_core": false,
+    "is_suspected_hijacked": false,
+    "listed_in": [],
+    "host_organization": "https://openalex.org/I200769079",
+    "host_organization_name": "Hong Kong University of Science and Technology",
+    "host_organization_lineage": [
+     "https://openalex.org/I200769079"
+    ],
+    "host_organization_lineage_names": [],
+    "type": "repository"
+   },
+   "license": null,
+   "license_id": null,
+   "version": "submittedVersion",
+   "is_accepted": false,
+   "is_published": false,
+   "raw_source_name": null,
+   "raw_type": "Conference paper"
+  }
+ ]
+}

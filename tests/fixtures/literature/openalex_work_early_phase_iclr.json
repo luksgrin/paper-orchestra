@@ -1,0 +1,105 @@
+{
+ "id": "https://openalex.org/W2996309822",
+ "doi": "https://doi.org/10.48550/arxiv.2002.10365",
+ "display_name": "The Early Phase of Neural Network Training",
+ "type": "conference-paper",
+ "publication_year": 2020,
+ "publication_date": "2020-04-26",
+ "cited_by_count": 204,
+ "primary_location": {
+  "id": "pmh:oai:iclr.cc:2020/Hkl1iRNFwS",
+  "doi": null,
+  "is_oa": true,
+  "landing_page_url": "https://openreview.net/forum?id=Hkl1iRNFwS",
+  "pdf_url": null,
+  "source": {
+   "id": "https://openalex.org/S4306419637",
+   "display_name": "International Conference on Learning Representations",
+   "issn_l": null,
+   "issn": null,
+   "is_oa": true,
+   "is_in_doaj": false,
+   "is_core": false,
+   "is_suspected_hijacked": false,
+   "listed_in": [],
+   "host_organization": null,
+   "host_organization_name": null,
+   "host_organization_lineage": [],
+   "host_organization_lineage_names": [],
+   "type": "conference"
+  },
+  "license": null,
+  "license_id": null,
+  "version": "publishedVersion",
+  "is_accepted": true,
+  "is_published": true,
+  "raw_source_name": "International Conference on Learning Representations 2020",
+  "raw_type": "info:eu-repo/semantics/conferenceObject"
+ },
+ "locations": [
+  {
+   "id": "pmh:oai:iclr.cc:2020/Hkl1iRNFwS",
+   "doi": null,
+   "is_oa": true,
+   "landing_page_url": "https://openreview.net/forum?id=Hkl1iRNFwS",
+   "pdf_url": null,
+   "source": {
+    "id": "https://openalex.org/S4306419637",
+    "display_name": "International Conference on Learning Representations",
+    "issn_l": null,
+    "issn": null,
+    "is_oa": true,
+    "is_in_doaj": false,
+    "is_core": false,
+    "is_suspected_hijacked": false,
+    "listed_in": [],
+    "host_organization": null,
+    "host_organization_name": null,
+    "host_organization_lineage": [],
+    "host_organization_lineage_names": [],
+    "type": "conference"
+   },
+   "license": null,
+   "license_id": null,
+   "version": "publishedVersion",
+   "is_accepted": true,
+   "is_published": true,
+   "raw_source_name": "International Conference on Learning Representations 2020",
+   "raw_type": "info:eu-repo/semantics/conferenceObject"
+  },
+  {
+   "id": "pmh:oai:arXiv.org:2002.10365",
+   "doi": "https://doi.org/10.48550/arxiv.2002.10365",
+   "is_oa": true,
+   "landing_page_url": "http://arxiv.org/abs/2002.10365",
+   "pdf_url": "https://arxiv.org/pdf/2002.10365",
+   "source": {
+    "id": "https://openalex.org/S4306400194",
+    "display_name": "arXiv",
+    "issn_l": "2331-8422",
+    "issn": [
+     "2331-8422"
+    ],
+    "is_oa": true,
+    "is_in_doaj": false,
+    "is_core": false,
+    "is_suspected_hijacked": false,
+    "listed_in": [],
+    "host_organization": "https://openalex.org/I4402554005",
+    "host_organization_name": "arXiv",
+    "host_organization_lineage": [
+     "https://openalex.org/I4402554005"
+    ],
+    "host_organization_lineage_names": [],
+    "type": "repository"
+   },
+   "license": null,
+   "license_id": null,
+   "version": "submittedVersion",
+   "is_accepted": false,
+   "is_published": false,
+   "raw_source_name": null,
+   "raw_type": "text"
+  }
+ ]
+}

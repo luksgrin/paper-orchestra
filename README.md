@@ -49,7 +49,9 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     # For example, if you want to use Gemini models, you need to specify either VERTEX_AI_PROJECT and VERTEX_AI_LOCATION, or GEMINI_API_KEY
     # If you want to use OpenAI models, you need to specify OPENAI_API_KEY
     
+    # Optional literature-metadata keys (see "Literature sources" below)
     SEMANTIC_SCHOLAR_API_KEY=your_semantic_scholar_api_key
+    OPENALEX_API_KEY=your_openalex_api_key
     OPENAI_API_KEY=your_openai_api_key
     VERTEX_AI_PROJECT=your_vertex_ai_project
     VERTEX_AI_LOCATION=your_vertex_ai_location
@@ -60,7 +62,7 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     SMTP_PASSWORD=your_password
     ```
 
-    **Literature sources.** The literature agent verifies every candidate paper (title match, authors, date, venue, abstract) against paper-metadata services, tried in order. Without any key it uses [arXiv](https://info.arxiv.org/help/api/tou.html) (paced at one request every 3 seconds, abstracts but no citation counts) and then [OpenAlex](https://help.openalex.org/how-to-use-the-api/rate-limits-and-authentication) (citation counts; its keyless budget allows about 100 searches a day per IP address). A Semantic Scholar key is optional ([request one here](https://www.semanticscholar.org/product/api#api-key-form)); with `SEMANTIC_SCHOLAR_API_KEY` set, Semantic Scholar is tried first (without a key its requests are almost always rejected with HTTP 429, so it is not used). Each paper records which source it came from, the log counts drops per reason and per source, and the order can be changed in `paper-orchestra.toml` (`[literature] sources = [...]`).
+    **Literature sources.** The literature agent verifies every candidate paper (title match, authors, date, venue, abstract) against paper-metadata services, tried in order. Without any key it uses [arXiv](https://info.arxiv.org/help/api/tou.html) (paced at one request every 3 seconds, abstracts but no citation counts) and then [OpenAlex](https://help.openalex.org/how-to-use-the-api/rate-limits-and-authentication) (citation counts; its keyless budget allows about 100 searches a day per IP address). Two keys are optional: with `SEMANTIC_SCHOLAR_API_KEY` set ([request one here](https://www.semanticscholar.org/product/api#api-key-form)), Semantic Scholar is tried first (without a key its requests are almost always rejected with HTTP 429, so it is not used); with `OPENALEX_API_KEY` set (a free key from an [OpenAlex account](https://help.openalex.org/how-to-use-the-api/rate-limits-and-authentication)), OpenAlex allows 10 times as many searches a day. A match must agree with the candidate title on title similarity alone; the publication year only ranks matches. A paper found as an arXiv preprint is cited as its conference or journal version when that version can be established (from OpenAlex or arXiv's journal reference) and was published before the research cutoff, keeping the arXiv id. Each paper records which source it came from, the log counts drops per reason and per source, and the order can be changed in `paper-orchestra.toml` (`[literature] sources = [...]`).
 
 ## Dataset
 
@@ -191,7 +193,7 @@ Each stage is retried up to three times on errors. If the model backend reports 
 
 ### Interactive Demo
 
-We provide an interactive Streamlit demo for the paper generation pipeline. For instructions on how to run and use it, please refer to the [README.md](frontend/README.md) in the `frontend` directory.
+The `frontend/` directory holds the original project's Gemini-only Streamlit demo; it is not maintained in this fork and exposes none of its backends, settings or resuming, so the CLI is the supported interface. For instructions on how to run and use it, please refer to the [README.md](frontend/README.md) in the `frontend` directory.
 
 ## Project Structure
 

@@ -1,5 +1,7 @@
 # Paper Orchestra Frontend
 
+> **Status in this fork:** this is the original project's Streamlit demo, and it is not maintained here. It offers only two Gemini models (used as both the writer and the reflection model), has no backend choice or other settings of this fork, and starts every run in a new directory, so interrupted runs are never resumed. The supported interface is the `paper-orchestra` CLI (see the [main README](../README.md)).
+
 This directory contains the Streamlit frontend for Paper Orchestra.
 
 ## How to Launch the Demo Locally

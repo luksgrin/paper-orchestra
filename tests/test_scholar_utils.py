@@ -15,8 +15,8 @@
 """The stdlib fuzzy title match that replaced `thefuzz.fuzz.ratio`.
 
 The expected scores were produced by thefuzz 0.22.1 (rapidfuzz 3.14.7);
-s2_title_search accepts a match when the score (+10 for a matching year) is
-strictly above 70.
+s2_title_search accepts a match when the title similarity alone is above 70
+and the titles agree word for word (see scholar_utils.match_results).
 """
 
 from types import SimpleNamespace
@@ -66,12 +66,93 @@ def _search(monkeypatch, title, year=None, year_hint=None):
 @pytest.mark.parametrize(
     "candidate,year_hint,accepted",
     [
-        ("distilling the knowledge", None, True),  # 71
+        (QUERY, None, True),  # identical
+        ("distilling the knowledge in a neural networks", None, True),  # plural
+        # Similarity 71, but "neural network" is missing from the match.
+        ("distilling the knowledge", None, False),
         ("the knowledge in networks", None, False),  # 70
-        ("teaching a neural network", 2015, True),  # 61 + 10
+        # 61: the year (+10) ranks matches; it never lifts one over the line.
+        ("teaching a neural network", 2015, False),
         ("teaching a neural networks", 2015, False),  # 60 + 10
     ],
 )
 def test_s2_title_search_threshold(monkeypatch, candidate, year_hint, accepted):
     result = _search(monkeypatch, candidate.title(), year=2015, year_hint=year_hint)
     assert (result is not None) == accepted
+
+
+@pytest.mark.parametrize(
+    "query,candidate,agree",
+    [
+        # An acronym or short name before the colon may be added or dropped.
+        (
+            "Data-Efficient Early Knowledge Distillation for Vision Transformers",
+            "DearKD: Data-Efficient Early Knowledge Distillation for Vision Transformers",
+            True,
+        ),
+        (
+            "DIST: Knowledge Distillation from a Stronger Teacher",
+            "Knowledge Distillation from a Stronger Teacher",
+            True,
+        ),
+        # A trailing plural "s" is ignored.
+        ("Toward More Efficient Training", "Towards More Efficient Training", True),
+        # A distinguishing word missing on either side is a different work.
+        (
+            "Tiny ImageNet Visual Recognition Challenge",
+            "ImageNet Large Scale Visual Recognition Challenge",
+            False,
+        ),
+        (
+            "Knowledge Distillation via Token-level Relationship Graph",
+            "Knowledge Distillation via Token-Level Relationship Graph Based on "
+            "the Big Data Technologies",
+            False,
+        ),
+        (
+            "Critical Learning Periods in Deep Networks",
+            "Critical Learning Periods Emerge Even in Deep Linear Networks",
+            False,
+        ),
+    ],
+)
+def test_titles_agree(query, candidate, agree):
+    assert scholar_utils.titles_agree(query, candidate) == agree
+
+
+def test_year_ranks_matches():
+    query = "Knowledge Distillation from a Stronger Teacher"
+    results = [
+        {"title": "Knowledge distillation from a stronger teacher", "year": 2021},
+        {"title": "Knowledge Distillation from a Stronger Teacher.", "year": 2022},
+    ]
+    found = scholar_utils.match_results(query, 2022, None, results).paper
+    assert found["year"] == 2022
+
+
+def test_match_rule_history_fixture():
+    """Real pairs labelled by hand: the current rule accepts none of the
+    wrong matches. The old rule's decisions are kept in the fixture only as
+    history."""
+    import json
+    import os
+
+    from tests.conftest import REPO_ROOT
+
+    path = os.path.join(
+        REPO_ROOT, "tests", "fixtures", "literature", "match_rule_history.json"
+    )
+    with open(path, encoding="utf-8") as f:
+        pairs = json.load(f)["pairs"]
+    from utils.literature_sources import clean_title
+
+    for p in pairs:
+        result = scholar_utils.match_results(
+            clean_title(p["query"]),
+            p["query_year"],
+            None,
+            [{"title": p["result_title"], "year": p["result_year"]}],
+        )
+        assert (result.paper is not None) == p["new_rule_accepted"], p["query"]
+        if not p["correct_by_hand"]:
+            assert result.paper is None, p["query"]

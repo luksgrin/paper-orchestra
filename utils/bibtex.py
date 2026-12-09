@@ -82,5 +82,13 @@ def bibtex_entry(p) -> str:
             fields.append(("volume", latex_escape(p.volume)))
         if p.pages:
             fields.append(("pages", latex_escape(p.pages)))
+        # A published version found from its preprint keeps the arXiv id and
+        # gets the publisher DOI.
+        if getattr(p, "published_via", None):
+            doi = getattr(p, "doi", None)
+            if doi and not doi.startswith("10.48550/"):
+                fields.append(("doi", doi))
+            if getattr(p, "arxiv_id", None):
+                fields += [("eprint", p.arxiv_id), ("archivePrefix", "arXiv")]
     body = ",\n".join(f"  {name}={{{value}}}" for name, value in fields)
     return f"@{entry_type}{{{p.citation_key},\n{body}\n}}"
