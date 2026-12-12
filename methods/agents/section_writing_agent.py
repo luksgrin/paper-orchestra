@@ -30,10 +30,16 @@ Output:
 """
 
 import json
+import os
 from typing import List, Dict
 
 from methods.prompts.section_writing_agent import section_writing_agent_prompt
 from utils.config import model_for
+from utils.latex_checks import (
+    sized_figure_names,
+    strip_figure_scaling,
+    template_macros_summary,
+)
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_latex_results
 
@@ -86,7 +92,10 @@ class SectionWritingAgent:
         Extracts 'caption' -> used as caption.
         """
         if not figures_info:
-            return "No figures provided."
+            return (
+                "No figures are provided. Do not include any figure environment "
+                "or \\includegraphics."
+            )
 
         context = "### AVAILABLE FIGURES LIST\n"
         for idx, fig in enumerate(figures_info, 1):
@@ -103,6 +112,15 @@ class SectionWritingAgent:
             context += f"Item {idx}:\n"
             context += f"  - Filename: {name}\n"
             context += f"  - Caption: {caption}\n"
+            width = fig.get("width_cm")
+            if isinstance(width, (int, float)) and not isinstance(width, bool):
+                context += (
+                    f"  - Drawn at print width: {width:g} cm (include at natural "
+                    "size: no width= or scale=)\n"
+                )
+            placement = fig.get("placement")
+            if placement in ("column", "full"):
+                context += f"  - Placement: {placement}\n"
             context += "--------------------------------------------------\n"
         return context
 
@@ -142,8 +160,6 @@ class SectionWritingAgent:
             figures_info = self._read_json(self.figures_info_path)
             figures_content = self._format_figures_context(figures_info)
 
-            import os
-
             figures_dir = os.path.dirname(self.figures_info_path)
             image_paths = []
             if figures_info:
@@ -171,37 +187,40 @@ class SectionWritingAgent:
         except Exception as e:
             return f"Error reading input files: {str(e)}"
 
-        user_prompt = f"""
-Here are the input materials for the paper.
+        try:
+            macros = template_macros_summary(
+                template_content, os.path.dirname(self.template_path)
+            )
+        except Exception as e:  # never block writing on the summary
+            print(f" > Warning: could not summarize the template macros: {e}")
+            macros = "(not available)"
 
---- INPUT: outline.json (Structure & Citation Candidates) ---
+        user_prompt = f"""=== outline.json ===
 {outline_content}
 
---- INPUT: citation_map.json (Reference Library) ---
+=== citation_map.json ===
 {citation_library_content}
 
---- INPUT: idea.md (Technical Method Details) ---
+=== idea.md ===
 {idea_content}
 
---- INPUT: experimental_log.md (Raw Data for Tables) ---
+=== experimental_log.md ===
 {log_content}
 
---- INPUT: figures_list (Available Figure Files) ---
+=== figures_list ===
 {figures_content}
 
---- INPUT: conference_guidelines.md ---
+=== conference_guidelines.md ===
 {guidelines_content}
 
---- INPUT: template.tex (DO NOT CHANGE EXISTING TEXT. FILL MISSING SECTIONS.) ---
+=== TEMPLATE PACKAGES AND MACROS ===
+{macros}
+
+=== template.tex ===
 {template_content}
 
-**INSTRUCTION**: 
-1. Identify missing sections in `template.tex`.
-2. Generate LaTeX content for those sections based on `outline.json`.
-3. Construct tables using data from `experimental_log.md`.
-4. Insert figures using the filenames from the 'figures_list' input.
-5. Use citations from the Reference Library.
-6. Return the **full** compilable LaTeX file.
+=== TASK ===
+Write the missing sections of template.tex following outline.json, build the tables from experimental_log.md, include exactly the figures in figures_list, cite only keys from citation_map.json, and return the complete document in the required format.
 """
 
         print(" > Generating paper content with Multimodal Images...")
@@ -215,6 +234,13 @@ Here are the input materials for the paper.
         )
         response_dict = llm.generate(request, model=self.model_name)
         cleaned_latex = response_dict["parsed_response"]
+        # Figures drawn at their printed size must not be scaled (it would
+        # shrink their text); do not rely on the model remembering that.
+        cleaned_latex, unscaled = strip_figure_scaling(
+            cleaned_latex, sized_figure_names(self.figures_info_path)
+        )
+        if unscaled:
+            print(f" > Removed width/scale options from: {', '.join(unscaled)}")
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(cleaned_latex)

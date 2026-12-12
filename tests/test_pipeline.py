@@ -107,7 +107,7 @@ def classify(req) -> str:
     system = req.system or ""
     if req.web_search:
         return "discovery"
-    if first.startswith("You are a senior AI researcher drafting a paper"):
+    if system.startswith("You are a senior AI researcher drafting a paper"):
         return "outline"
     if first == "Generate the LaTeX for Introduction and Related Work sections.":
         return "lit_writer"
@@ -119,10 +119,12 @@ def classify(req) -> str:
         return "meta_review"
     if req.parts[0].kind == "pdf":
         return "refine"
-    if "Analyze the provided page images" in first:
+    if system.startswith("Role: Layout reviewer"):
         return "format_review"
-    if first.startswith("You are a LaTeX formatting expert"):
+    if system.startswith("Role: LaTeX formatting expert"):
         return "format_fix"
+    if system.startswith("Role: LaTeX expert"):
+        return "latex_repair"
     plot_labels = {
         pb.PLOT_PLANNER_AGENT_SYSTEM_PROMPT: "plan",
         pb.DIAGRAM_PLANNER_AGENT_SYSTEM_PROMPT: "plan",

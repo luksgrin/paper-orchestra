@@ -58,6 +58,7 @@ from utils.llm.backends.agent_cli import (
     AgentCLIBackend,
     AgentCLIError,
     AgentCLIFatalError,
+    AgentCLITruncatedError,
     CallContext,
     CallOutcome,
     Invocation,
@@ -256,6 +257,14 @@ class ClaudeCodeBackend(AgentCLIBackend):
             )
         if final.get("is_error") or result.returncode not in (0, None):
             raise classify_claude_failure(final, rate_limits, result.stderr)
+        if final.get("stop_reason") == "max_tokens":
+            # Never observed in the cached runs (the longest answer, a full
+            # 69 KB paper, ended normally), but a cut-off paper must not be
+            # mistaken for a complete one.
+            raise AgentCLITruncatedError(
+                "claude-code stopped at the output-token limit; the answer is cut "
+                "off. Raise CLAUDE_CODE_MAX_OUTPUT_TOKENS or shorten the request."
+            )
         denied = [
             d.get("tool_name", "?") for d in (final.get("permission_denials") or [])
         ]

@@ -37,35 +37,22 @@ def rate_sxs_lit_review(paper1_text: str, paper2_text: str, model_name: str = No
 
     while (not succeed) and cur_try < max_retries:
         try:
-            if "gemini" in model_name:
-                response_dict = llm.generate(
-                    LLMRequest(
-                        parts=[Part.text_part(prompt)],
-                        system=sxs_lit_review_quality_system_prompt,
-                        temperature=0.0,
-                    ),
-                    model=model_name,
-                )
-                succeed = True
-                return (
-                    response_dict.get("parsed_response", response_dict)
-                    if isinstance(response_dict, dict)
-                    else response_dict
-                )
-            elif "gpt" in model_name:
-                response_dict = llm.generate(
-                    LLMRequest(
-                        parts=[Part.text_part(prompt)],
-                        system=sxs_lit_review_quality_system_prompt,
-                    ),
-                    model=model_name,
-                )
-                succeed = True
-                return (
-                    response_dict.get("parsed_response", response_dict)
-                    if isinstance(response_dict, dict)
-                    else response_dict
-                )
+            # One request for every backend (the old code branched on
+            # "gemini"/"gpt" in the model name and looped forever on others).
+            response_dict = llm.generate(
+                LLMRequest(
+                    parts=[Part.text_part(prompt)],
+                    system=sxs_lit_review_quality_system_prompt,
+                    temperature=0.0,
+                ),
+                model=model_name,
+            )
+            succeed = True
+            return (
+                response_dict.get("parsed_response", response_dict)
+                if isinstance(response_dict, dict)
+                else response_dict
+            )
 
         except Exception as e:
             print(

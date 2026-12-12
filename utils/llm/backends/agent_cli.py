@@ -134,6 +134,11 @@ class AgentCLITimeoutError(AgentCLIError):
     """The CLI ran past the timeout and was killed (retried once)."""
 
 
+class AgentCLITruncatedError(AgentCLIError):
+    """The model stopped at its output-token limit: the answer is cut off.
+    Not retried (the same request would stop at the same limit)."""
+
+
 class AgentCLIFatalError(FatalBackendError):
     """A CLI call failed in a way retrying cannot fix (raised at once).
 
@@ -632,7 +637,7 @@ class AgentCLIBackend:
 
         def is_fatal(error: Exception) -> bool:
             # RunStopErrors never reach here (call_with_retries re-raises them).
-            if isinstance(error, CapabilityError):
+            if isinstance(error, (CapabilityError, AgentCLITruncatedError)):
                 return True
             if isinstance(error, AgentCLITimeoutError):
                 timeouts.append(error)

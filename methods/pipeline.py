@@ -110,6 +110,7 @@ STAGE_SOURCES = {
     "literature": [
         "methods/agents/literature_review_agent.py",
         "methods/prompts/literature_review_agent.py",
+        "utils/latex_checks.py",
         "utils/literature_sources.py",
         "utils/scholar_utils.py",
         "utils/bibtex.py",
@@ -123,11 +124,13 @@ STAGE_SOURCES = {
     "section_writing": [
         "methods/agents/section_writing_agent.py",
         "methods/prompts/section_writing_agent.py",
+        "utils/latex_checks.py",
     ],
     "refinement": [
         "methods/agents/content_refinement_agent.py",
         "methods/prompts/content_refinement_agent.py",
         "autoraters/agent_review.py",
+        "utils/latex_checks.py",
     ],
     "compile": [],
 }
@@ -155,6 +158,8 @@ class PaperConfig:
     image_model_name: Any = None
     plotting_max_critic_rounds: int = 2
     max_reflections: int = 3
+    # Stop refining early (None: off; see ContentRefinementAgent).
+    refinement_patience: Optional[int] = None
     fast_model_name: Optional[str] = None
     reference_dir: Optional[str] = None
     # "matplotlib" or "tikz": draws diagrams when image generation is off;
@@ -411,6 +416,7 @@ class PaperPipeline:
                     "model": c.reflection_model_name,
                     "backend": self._backend(c.reflection_model_name),
                     "max_reflections": c.max_reflections,
+                    "refinement_patience": c.refinement_patience,
                 },
                 path_inputs=["latex_writeup", "experimental_log", "citation_map"],
                 outputs=lambda: [
@@ -591,6 +597,7 @@ class PaperPipeline:
             guidelines_path=osp.join(self.latex_writeup_dir, "guidelines.md"),
             model_name=c.reflection_model_name,
             max_reflections=c.max_reflections,
+            refinement_patience=c.refinement_patience,
             work_dir=self.refinement_dir,
         ).run(texfile_path=self.raw_draft)
         assert osp.exists(output_pdf), (

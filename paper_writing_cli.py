@@ -387,6 +387,21 @@ def main():
         help="Maximum critic rounds per figure in the plotting agent (the "
         "critic stops earlier when it finds no material defect).",
     )
+    parser.add_argument(
+        "--max_reflections",
+        type=int,
+        default=3,
+        help="Maximum content-refinement iterations (review, revise, re-review). "
+        "Default: 3.",
+    )
+    parser.add_argument(
+        "--refinement_patience",
+        type=int,
+        default=None,
+        help="Stop refining early: after this many accepted iterations in a row "
+        "without an overall-score gain, or when the refiner reports nothing it "
+        "can address. Default: off (run all --max_reflections iterations).",
+    )
 
     parser.add_argument(
         "--backend",
@@ -530,6 +545,8 @@ def main():
             # Models come from the activated configuration.
             research_cutoff=args.research_cutoff,
             plotting_max_critic_rounds=args.plotting_max_critic_rounds,
+            max_reflections=args.max_reflections,
+            refinement_patience=args.refinement_patience,
         )
     else:
         provided_figures_dir = os.path.join(args.raw_materials_dir, "figures")
@@ -542,6 +559,8 @@ def main():
             idea_filename=args.idea_filename,
             experimental_log_filename=args.experimental_log_filename,
             research_cutoff=args.research_cutoff,
+            max_reflections=args.max_reflections,
+            refinement_patience=args.refinement_patience,
         )
 
     if ok:

@@ -63,15 +63,19 @@ def test_outline_agent(fake, tmp_path):
     (call,) = backend.calls
     req = call.request
     assert call.model == "gemini-3.1-pro-preview"
-    assert [p.kind for p in req.parts] == ["text"] * 5
-    assert _text(req.parts[0]) == outline_agent_system_prompt.format(
-        cutoff_date="2024-11"
-    )
-    assert _text(req.parts[1]).startswith("'idea.md':\n")
-    assert _text(req.parts[2]).startswith("'experimental_log.md':\n")
-    assert _text(req.parts[3]).startswith("'template.tex':\n")
-    assert _text(req.parts[4]) == open(GUIDELINES).read()
-    assert req.system is None and req.temperature is None and not req.web_search
+    # Role and rules in the system text; the inputs as labelled sections.
+    assert [p.kind for p in req.parts] == ["text"]
+    assert req.system == outline_agent_system_prompt.format(cutoff_date="2024-11")
+    user = _text(req.parts[0])
+    for label, path in [
+        ("idea.md", IDEA),
+        ("experimental_log.md", LOG),
+        ("template.tex", TEMPLATE),
+        ("conference_guidelines.md", GUIDELINES),
+    ]:
+        assert f"=== {label} ===\n" + open(path).read() in user
+    assert user.index("=== idea.md ===") < user.index("=== conference_guidelines.md")
+    assert req.temperature is None and not req.web_search
     assert req.parser is None  # backend's default JSON parser
 
 
@@ -108,7 +112,8 @@ def test_section_writing_agent(fake, tmp_path):
     req = call.request
     assert call.model == "gpt-5"
     assert [p.kind for p in req.parts] == ["text", "image"]
-    assert "--- INPUT: citation_map.json" in _text(req.parts[0])
+    assert "=== citation_map.json ===" in _text(req.parts[0])
+    assert "=== TEMPLATE PACKAGES AND MACROS ===" in _text(req.parts[0])
     assert "Doe2021X" in _text(req.parts[0])
     assert req.parts[1].path == os.path.join(
         os.path.dirname(FIG_INFO), "accuracy_vs_epochs.png"
@@ -121,6 +126,15 @@ def test_section_writing_agent(fake, tmp_path):
 
 
 # --- content refinement ---------------------------------------------------
+
+
+def _doc(body):
+    return "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}"
+
+
+DRAFT = _doc("DRAFT TEX")
+REFINED = _doc("REFINED TEX")
+FORMATTED = _doc("FORMATTED TEX")
 
 REVIEW_JSON = (
     "THOUGHT: fine\nREVIEW JSON:\n```json\n"
@@ -165,15 +179,15 @@ def test_content_refinement_agent(fake, tmp_path, refinement_env):
             return REVIEW_JSON.format(overall=7 if state["refined"] else 5)
         if req.parts[0].kind == "pdf":
             state["refined"] = True
-            return '```json\n{"changes": ["x"]}\n```\n```latex\nREFINED TEX\n```'
-        if "Analyze the provided page images" in first:
+            return '```json\n{"changes": ["x"]}\n```\n```latex\n' + REFINED + "\n```"
+        if req.system and req.system.startswith("Role: Layout reviewer"):
             return '```json\n{"figure_and_tables": {}, "other_issues": []}\n```'
         raise AssertionError(f"unexpected request: {first[:80]}")
 
     backend = fake(respond)
     work_dir = tmp_path / "work"
     tex = tmp_path / "draft.tex"
-    tex.write_text("DRAFT TEX")
+    tex.write_text(DRAFT)
     cit = tmp_path / "citation_map.json"
     cit.write_text("{}")
 
@@ -188,7 +202,7 @@ def test_content_refinement_agent(fake, tmp_path, refinement_env):
     final_pdf = agent.run(str(tex))
 
     assert os.path.exists(final_pdf)
-    assert (work_dir / "final_refined_paper.tex").read_text() == "REFINED TEX"
+    assert (work_dir / "final_refined_paper.tex").read_text() == REFINED
     worklog = json.loads((work_dir / "content_refinement_worklog.json").read_text())
     assert worklog["v1"]["outcome"] == "ACCEPTED_SCORE_INCREASE"
     assert (work_dir / "peer_reviews" / "review_v0.json").exists()
@@ -211,12 +225,17 @@ def test_content_refinement_agent(fake, tmp_path, refinement_env):
     (refine,) = [r for r in backend.requests if r.parts[0].kind == "pdf"]
     assert refine.parts[0].path == str(work_dir / "initial_draft.pdf")
     assert refine.parts[0].mime_type == "application/pdf"
-    assert "REFLECTION ITERATION 1." in _text(refine.parts[1])
+    assert "=== REFLECTION ITERATION ===\n1\n" in _text(refine.parts[1])
+    assert "=== CURRENT LATEX SOURCE ===\n" + DRAFT in _text(refine.parts[1])
     assert refine.system == content_refinement_agent_system_prompt
     assert refine.parser is llm.parse_gemini_json_latex_response
     assert refine.temperature is None and not refine.web_search
 
-    (fmt,) = [r for r in backend.requests if "Analyze the provided" in _first_text(r)]
+    (fmt,) = [
+        r
+        for r in backend.requests
+        if r.system and r.system.startswith("Role: Layout reviewer")
+    ]
     assert [p.kind for p in fmt.parts] == ["text", "image"]
     assert fmt.parts[1].path.endswith(
         os.path.join("format_refinement", "v1", "grid_1.png")
@@ -228,21 +247,23 @@ def test_content_refinement_formatting_fix(fake, tmp_path, refinement_env):
 
     def respond(req, model):
         first = _first_text(req)
-        if req.system and ("reviewer" in req.system or "area chair" in req.system):
+        if req.system and (
+            "You are a reviewer" in req.system or "area chair" in req.system
+        ):
             return REVIEW_JSON.format(overall=5)
-        if "Analyze the provided page images" in first:
+        if req.system and req.system.startswith("Role: Layout reviewer"):
             return (
                 '```json\n{"figure_and_tables": {"Figure 1": {"detected_issue": '
                 '"too wide", "suggested_fix": "scale"}}, "other_issues": []}\n```'
             )
-        if first.startswith("You are a LaTeX formatting expert"):
-            return "```latex\nFORMATTED TEX\n```"
+        if req.system and req.system.startswith("Role: LaTeX formatting expert"):
+            return "```latex\n" + FORMATTED + "\n```"
         raise AssertionError(f"unexpected request: {first[:80]}")
 
     backend = fake(respond)
     work_dir = tmp_path / "work"
     tex = tmp_path / "draft.tex"
-    tex.write_text("DRAFT TEX")
+    tex.write_text(DRAFT)
     agent = refinement_env.ContentRefinementAgent(
         experimental_log_path=LOG,
         citation_map_path=str(tmp_path / "missing.json"),
@@ -255,12 +276,12 @@ def test_content_refinement_formatting_fix(fake, tmp_path, refinement_env):
     (fix,) = [
         r
         for r in backend.requests
-        if _first_text(r).startswith("You are a LaTeX formatting expert")
+        if r.system and r.system.startswith("Role: LaTeX formatting expert")
     ]
     assert [p.kind for p in fix.parts] == ["text"]
     assert fix.check_parsed_response_not_none is False
     assert fix.parser("abc") == {"raw_response": "abc"}
-    assert (work_dir / "final_refined_paper.tex").read_text() == "FORMATTED TEX"
+    assert (work_dir / "final_refined_paper.tex").read_text() == FORMATTED
     assert (work_dir / "format_refinement_worklog.json").exists()
 
 
@@ -350,16 +371,26 @@ def test_literature_review_agent(fake, tmp_path, monkeypatch):
         assert c.model == "gemini-3-flash-preview"
         assert c.request.temperature == 0.4  # exploration tasks
         assert [p.kind for p in c.request.parts] == ["text"]
-        assert "Use Google Search to find REAL papers" in _text(c.request.parts[0])
-        assert c.request.system is None
+        user = _text(c.request.parts[0])
+        assert user.startswith("=== SEARCH TASK ===\n")
+        assert "Google" not in user  # backend-neutral: "your web search tool"
+        assert "web search tool" in c.request.system
+        assert '"candidates"' in c.request.system  # the JSON Schema
 
     (writer,) = [c for c in backend.calls if not c.request.web_search]
     assert writer.model == "gemini-3.1-pro-preview"
     assert _text(writer.request.parts[0]) == (
         "Generate the LaTeX for Introduction and Related Work sections."
     )
-    payload = json.loads(_text(writer.request.parts[1]))
-    assert payload["citation_checklist"] == ["Touvron2021TrainingDataefficient"]
+    inputs = _text(writer.request.parts[1])
+    assert '=== citation_checklist ===\n["Touvron2021TrainingDataefficient"]' in inputs
+    for label in (
+        "intro_related_work_plan",
+        "collected_papers",
+        "TEMPLATE PACKAGES AND MACROS",
+        "template.tex",
+    ):
+        assert f"=== {label} ===\n" in inputs
     assert writer.request.system == literature_review_agent_writter_prompt.format(
         paper_count=1, min_cite_paper_count=0, cutoff_date="2024-11"
     )
