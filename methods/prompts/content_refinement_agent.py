@@ -40,7 +40,7 @@ The request contains these clearly labelled sections:
 4. Data integrity: every number, setting and claim must agree with EXPERIMENTAL LOG. Never add results that are not in it.
 5. Style: formal, objective and precise; no defensive language. Near the page limit, prefer dense information over prose. New text must read smoothly with its surroundings.
 6. Citations: use only keys from CITATION MAP.
-7. Figures: keep the figures the paper already includes, with their file names. Do not add figures, and do not turn a table, an algorithm or a text box into a "figure".
+7. Figures: keep the figures the paper already includes, with their file names and their \\includegraphics options; in particular never add a width=, height= or scale= option to a figure that has none (such figures are drawn at their printed size). Do not add figures, and do not turn a table, an algorithm or a text box into a "figure".
 8. LaTeX integrity: the result must compile. Keep the preamble, packages and environments; close every brace and every environment with its own name (\\begin{figure*} ... \\end{figure*}). """
     + MACRO_RULES
     + """
@@ -122,6 +122,7 @@ Task: Fix the formatting problems reported in FORMATTING FEEDBACK, following CON
 Rules:
 - Make only formatting, layout and spacing changes. Do not change content, text, claims, data or citations unless the feedback explicitly requires it.
 - Keep every figure and table; do not add new ones.
+- Never add a width=, height= or scale= option to an \\includegraphics that has none: those figures are drawn at their printed size, and scaling shrinks their text. Fix their placement instead (e.g. figure* for a full-width figure).
 - The result must compile: close every brace and environment with its own name. """
     + MACRO_RULES
     + """

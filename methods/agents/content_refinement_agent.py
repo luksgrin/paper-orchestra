@@ -21,6 +21,8 @@ from utils.config import model_for
 from utils.latex_checks import (
     apply_edits,
     find_latex_problems,
+    sized_figure_names,
+    strip_figure_scaling,
     numbered,
     problem_lines,
     read_log_errors,
@@ -269,6 +271,13 @@ Return the edits that make this source compile, in the required format."""
         tex_path = os.path.join(self.work_dir, f"{name}.tex")
         pdf_path = os.path.join(self.work_dir, f"{name}.pdf")
         info = {"problems": [], "compile_errors": "", "repaired": False}
+        tex, unscaled = strip_figure_scaling(
+            tex,
+            sized_figure_names(os.path.join(self.work_dir, "figures", "info.json")),
+        )
+        if unscaled:
+            print(f" >> Removed width/scale options from: {', '.join(unscaled)}")
+            info["unscaled_figures"] = unscaled
 
         def build(source):
             with open(tex_path, "w", encoding="utf-8") as f:
@@ -506,7 +515,11 @@ Return the edits that make this source compile, in the required format."""
                     "outcome": "UNKNOWN",  # Will be updated below
                     "review_points_addressed": addressed,
                 }
-                if check_info["problems"] or check_info["repaired"]:
+                if (
+                    check_info["problems"]
+                    or check_info["repaired"]
+                    or check_info.get("unscaled_figures")
+                ):
                     current_log_entry["latex_check"] = check_info
 
                 print(f" >> Score Analysis v{i + 1}:")
@@ -707,7 +720,11 @@ Fix the reported formatting problems and return the complete LaTeX source in the
                         "formatting_feedback": formatting_review,
                     }
                     self.format_worklogs[f"v{fmt_i + 1}"] = log_entry
-                if check_info["problems"] or check_info["repaired"]:
+                if (
+                    check_info["problems"]
+                    or check_info["repaired"]
+                    or check_info.get("unscaled_figures")
+                ):
                     log_entry["latex_check"] = check_info
 
                 format_worklog_save_path = os.path.join(

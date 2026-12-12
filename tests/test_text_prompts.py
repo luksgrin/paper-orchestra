@@ -495,7 +495,7 @@ def test_section_writer_passes_width_and_placement(fake, tmp_path):
             {
                 "name": "accuracy_vs_epochs.png",
                 "caption": "Accuracy.",
-                "print_width_cm": 8.25,
+                "width_cm": 8.25,
                 "placement": "column",
             },
             {"name": "other.png", "caption": "No size.", "placement": "sideways"},
@@ -504,11 +504,63 @@ def test_section_writer_passes_width_and_placement(fake, tmp_path):
     agent.run(str(tmp_path / "out.tex"))
     user = backend.requests[0].parts[0].text
     figures = user.split("=== figures_list ===")[1].split("===")[0]
-    assert "Print width: 8.25 cm" in figures
+    assert "Drawn at print width: 8.25 cm (include at natural size" in figures
     assert "Placement: column" in figures
     assert "sideways" not in figures  # unknown placements are dropped
-    assert figures.count("Print width") == 1
+    assert figures.count("print width") == 1
     assert "\\1 = {\\bm{1}}" in user  # the template's macros reach the writer
+
+
+def test_section_writer_strips_scaling_of_sized_figures(fake, tmp_path):
+    body = (
+        "\\includegraphics[width=0.7\\linewidth]{figures/accuracy_vs_epochs.png}\n"
+        "\\includegraphics[width=\\linewidth]{figures/user_figure.png}"
+    )
+    fake(["```latex\n" + _doc(body) + "\n```"])
+    agent = _section_agent(
+        tmp_path,
+        [
+            {"name": "accuracy_vs_epochs.png", "caption": "c", "width_cm": 8},
+            {"name": "user_figure.png", "caption": "user-provided, no size"},
+        ],
+    )
+    latex = agent.run(str(tmp_path / "out.tex"))
+    assert "\\includegraphics{figures/accuracy_vs_epochs.png}" in latex
+    assert "\\includegraphics[width=\\linewidth]{figures/user_figure.png}" in latex
+    assert (tmp_path / "out.tex").read_text() == latex
+
+
+def test_strip_figure_scaling_keeps_other_options():
+    from utils.latex_checks import strip_figure_scaling
+
+    tex = (
+        "\\includegraphics[scale=0.5, page=2]{figures/a.pdf} "
+        "\\includegraphics[width=3cm,height=2cm]{figures/a} "
+        "\\includegraphics{figures/a.pdf} "
+        "\\includegraphics[width=3cm]{figures/b.pdf}"
+    )
+    new, changed = strip_figure_scaling(tex, ["a.pdf"])
+    assert new == (
+        "\\includegraphics[page=2]{figures/a.pdf} "
+        "\\includegraphics{figures/a} "
+        "\\includegraphics{figures/a.pdf} "
+        "\\includegraphics[width=3cm]{figures/b.pdf}"
+    )
+    assert changed == ["a.pdf", "a"]
+    assert strip_figure_scaling(tex, []) == (tex, [])
+
+
+def test_refinement_strips_scaling_of_sized_figures(cra, fake, tmp_path):
+    fig_dir = tmp_path / "work" / "figures"
+    fig_dir.mkdir(parents=True)
+    (fig_dir / "info.json").write_text(
+        json.dumps([{"name": "fig_a.pdf", "caption": "c", "width_cm": 7.5}])
+    )
+    revised = _doc("\\includegraphics[width=0.8\\linewidth]{figures/fig_a.pdf} new")
+    script = Script(refines=[_refined(revised)])
+    _, worklog, final = _run(cra, fake, tmp_path, script, max_reflections=1)
+    assert final == _doc("\\includegraphics{figures/fig_a.pdf} new")
+    assert worklog["v1"]["latex_check"]["unscaled_figures"] == ["fig_a.pdf"]
 
 
 def test_section_writer_without_figures_says_so(fake, tmp_path):

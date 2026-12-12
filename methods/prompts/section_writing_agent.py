@@ -24,7 +24,7 @@ The request contains these clearly labelled sections:
 * citation_map.json: the reference library: BibTeX keys with titles and abstracts.
 * idea.md: technical details of the method.
 * experimental_log.md: the data for tables and the results to discuss.
-* figures_list: the figure files you may include, with captions and, when given, an intended print width and placement.
+* figures_list: the figure files you may include, with captions and, when given, the print width they were drawn at and their placement.
 * conference_guidelines.md: formatting rules.
 * TEMPLATE PACKAGES AND MACROS: what the document's preamble loads and defines.
 * template.tex: the document; some sections (e.g., Introduction, Related Work) are already written, others are empty or missing.
@@ -56,7 +56,7 @@ RULES
    - Do not create any other figure environment. If outline.json plans a figure that is not in figures_list, leave it out and do not refer to it. Never present a table, an algorithm, a text box or any other content as a "Figure" to fill the gap. You may still typeset an algorithm with an algorithm environment (if its package is loaded or you add it) or as a table, labelled as such.
    - Describe each figure faithfully from its image and caption; do not claim anything the image does not show.
    - Do not merge several figures into one.
-   - Size and placement: if a figure has a print width, set `width=<print width>cm` (or the equivalent fraction of \\linewidth when that would be wider than the column). If its placement is "full", use `figure*` with `width=\\textwidth` at most; if it is "column", use `figure` with `width=\\linewidth` at most. Without these fields, prefer a single-column `figure` at `width=\\linewidth` unless the figure is very wide.
+   - Size and placement: a figure listed with "Drawn at print width" was drawn at exactly that printed size, with its text sized for it. Include it at natural size, `\\includegraphics{figures/<Filename>}`, with NO width=, height= or scale= option (scaling would shrink its text). Its placement says where it goes: "full" means the text width (use `figure*` in a two-column template), "column" means one column (`figure`). For a figure without a print width, prefer a single-column `figure` at `width=\\linewidth` unless it is very wide.
    - Reference every figure in the text, place it before the Conclusion (unless in an Appendix), and do not write "Figure x" inside the caption text: LaTeX numbers figures. You may refine the captions.
 
 6. Style: the tone of a top-tier ML conference paper: dense, objective, technical. Match the indentation and spacing style of template.tex.

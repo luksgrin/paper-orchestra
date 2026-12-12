@@ -35,7 +35,11 @@ from typing import List, Dict
 
 from methods.prompts.section_writing_agent import section_writing_agent_prompt
 from utils.config import model_for
-from utils.latex_checks import template_macros_summary
+from utils.latex_checks import (
+    sized_figure_names,
+    strip_figure_scaling,
+    template_macros_summary,
+)
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_latex_results
 
@@ -108,9 +112,12 @@ class SectionWritingAgent:
             context += f"Item {idx}:\n"
             context += f"  - Filename: {name}\n"
             context += f"  - Caption: {caption}\n"
-            width = fig.get("print_width_cm")
+            width = fig.get("width_cm")
             if isinstance(width, (int, float)) and not isinstance(width, bool):
-                context += f"  - Print width: {width:g} cm\n"
+                context += (
+                    f"  - Drawn at print width: {width:g} cm (include at natural "
+                    "size: no width= or scale=)\n"
+                )
             placement = fig.get("placement")
             if placement in ("column", "full"):
                 context += f"  - Placement: {placement}\n"
@@ -227,6 +234,13 @@ Write the missing sections of template.tex following outline.json, build the tab
         )
         response_dict = llm.generate(request, model=self.model_name)
         cleaned_latex = response_dict["parsed_response"]
+        # Figures drawn at their printed size must not be scaled (it would
+        # shrink their text); do not rely on the model remembering that.
+        cleaned_latex, unscaled = strip_figure_scaling(
+            cleaned_latex, sized_figure_names(self.figures_info_path)
+        )
+        if unscaled:
+            print(f" > Removed width/scale options from: {', '.join(unscaled)}")
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(cleaned_latex)

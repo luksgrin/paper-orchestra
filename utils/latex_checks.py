@@ -25,6 +25,7 @@
   ``\\mathbb{1}`` indicator printed a wrong glyph in an early run).
 """
 
+import json
 import os
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -288,3 +289,60 @@ MACRO_RULES = (
     "do not write \\mathbb{1} (\\mathbb has no digits and prints a wrong glyph); "
     "use the template's \\1 if it defines one, otherwise \\mathbf{1}."
 )
+
+
+# --- figures drawn at their printed size ----------------------------------------------
+
+_INCLUDE_RE = re.compile(r"\\includegraphics\s*(\[[^\]]*\])?\s*\{([^}]*)\}")
+_SCALING_KEYS = ("width", "height", "totalheight", "scale")
+
+
+def sized_figure_names(info_path: str) -> List[str]:
+    """File names of the figures in ``figures/info.json`` that were drawn at
+    their printed size (entries with a numeric ``width_cm``)."""
+    try:
+        with open(info_path, encoding="utf-8") as f:
+            entries = json.load(f)
+    except (OSError, ValueError):
+        return []
+    names = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        width = entry.get("width_cm")
+        if isinstance(width, (int, float)) and not isinstance(width, bool):
+            name = entry.get("name") or ""
+            if name:
+                names.append(name)
+    return names
+
+
+def _stem(path: str) -> str:
+    return os.path.splitext(os.path.basename(path.strip()))[0]
+
+
+def strip_figure_scaling(tex: str, names: Sequence[str]) -> Tuple[str, List[str]]:
+    """Removes width/height/scale options from ``\\includegraphics`` of the
+    named figures (they are drawn at their printed size; scaling them shrinks
+    their text). Returns (new text, names that were changed)."""
+    stems = {_stem(n) for n in names}
+    changed: List[str] = []
+    if not stems:
+        return tex, changed
+
+    def fix(m):
+        opts, path = m.group(1), m.group(2)
+        if not opts or _stem(path) not in stems:
+            return m.group(0)
+        kept = [
+            o
+            for o in opts[1:-1].split(",")
+            if o.strip() and o.split("=")[0].strip() not in _SCALING_KEYS
+        ]
+        if len(kept) == len([o for o in opts[1:-1].split(",") if o.strip()]):
+            return m.group(0)
+        changed.append(os.path.basename(path.strip()))
+        new_opts = "[" + ",".join(o.strip() for o in kept) + "]" if kept else ""
+        return "\\includegraphics" + new_opts + "{" + path + "}"
+
+    return _INCLUDE_RE.sub(fix, tex), changed
