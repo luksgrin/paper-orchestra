@@ -149,9 +149,12 @@ def process_single_figure(
         f"{print_size.height_cm:.1f} cm at print size..."
     )
     render_failures = 0
+    render_attempts = 0
+    legibility_fixes = 0
 
     def render(description, previous=None):
-        nonlocal render_failures
+        nonlocal render_failures, render_attempts
+        render_attempts += 1
         result = render_figure(
             task_name=task_name,
             figure_description=description,
@@ -170,8 +173,10 @@ def process_single_figure(
         """A rendering, plus one fix attempt when it failed or has measured
         defects (too-small text): the model gets its code and the problem.
         The better of the two is returned. At most two code calls."""
+        nonlocal legibility_fixes
         result = render(description, previous)
         if result.problem and result.source:
+            legibility_fixes += 0 if result.error else 1
             print(f"[{fig_id}] Fixing: {result.problem[:200]}")
             fixed = render(description, result)
             result = best(result, fixed)
@@ -286,6 +291,8 @@ def process_single_figure(
             else ("image_model" if task_name == "diagram" else "matplotlib")
         ),
         "render_failures": render_failures,
+        "render_attempts": render_attempts,
+        "legibility_fixes": legibility_fixes,
         "printed_width_cm": print_size.width_cm if measurable else None,
         "placement": print_size.placement,
         "min_font_pt": (

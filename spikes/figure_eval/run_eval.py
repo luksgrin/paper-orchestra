@@ -118,7 +118,9 @@ def main():
             texts = [p.text for p in request.parts if p.kind == "text" and p.text]
             if texts:
                 last = texts[-1]
-            is_code = last.rstrip().endswith("Code:")
+            is_code = last.rstrip().endswith(
+                ("Code:", "Return exactly one fenced code block and nothing else.")
+            )
             with self.lock:
                 if self.calls >= args.budget:
                     raise Budget(f"live-call budget of {args.budget} reached")
@@ -140,13 +142,16 @@ def main():
     by_id = {p["figure_id"]: p for p in plan}
     diagram = [p for p in plan if p["plot_type"] == "diagram"][0]
 
-    def run_job(job):
+    def run_job(indexed):
+        index, job = indexed
         kind, arg = job.split(":", 1)
         fig = diagram if kind == "diagram" else by_id[arg]
         renderer = arg if kind == "diagram" else "matplotlib"
         name = (
             f"{fig['figure_id']}__{renderer}" if kind == "diagram" else fig["figure_id"]
         )
+        if args.jobs.count(job) > 1:
+            name += f"__{index}"
         local.job = name
         started = time.monotonic()
         error = None
@@ -169,6 +174,8 @@ def main():
             **counter.per_job.get(name, {"calls": 0, "code_calls": 0}),
             "critic_rounds": len(res["critic_history"]) if res else None,
             "render_failures": res["render_failures"] if res else None,
+            "render_attempts": res.get("render_attempts") if res else None,
+            "legibility_fixes": res.get("legibility_fixes") if res else None,
             "seconds": round(time.monotonic() - started, 1),
             "error": error,
         }
@@ -210,7 +217,7 @@ def main():
         return entry
 
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
-        report = list(pool.map(run_job, args.jobs))
+        report = list(pool.map(run_job, enumerate(args.jobs)))
     summary = {"label": args.label, "total_calls": counter.calls, "figures": report}
     json.dump(summary, open(os.path.join(out_dir, "report.json"), "w"), indent=1)
     print("TOTAL LIVE CALLS:", counter.calls, flush=True)
