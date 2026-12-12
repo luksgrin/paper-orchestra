@@ -129,6 +129,7 @@ class HybridLiteratureAgent:
         max_workers: int = 5,
         discovery_model_name: str = None,
         literature_sources: Optional[List[str]] = None,
+        resolve_venues: bool = True,
     ):
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
@@ -153,7 +154,9 @@ class HybridLiteratureAgent:
         # Metadata sources in order (None: the default chain, which depends
         # on whether SEMANTIC_SCHOLAR_API_KEY is set).
         self.source_chain = sources.SourceChain(
-            literature_sources, MAX_CONSECUTIVE_RATE_LIMITED
+            literature_sources,
+            MAX_CONSECUTIVE_RATE_LIMITED,
+            resolve_venues=resolve_venues,
         )
         # arXiv ids and DOIs of registered papers -> registry key, so that a
         # preprint and its published version collapse into one entry.
