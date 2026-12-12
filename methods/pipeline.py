@@ -153,7 +153,7 @@ class PaperConfig:
     # None: as configured (off unless [image] is set); a name turns image
     # generation on with that model; False: off.
     image_model_name: Any = None
-    plotting_max_critic_rounds: int = 3
+    plotting_max_critic_rounds: int = 2
     max_reflections: int = 3
     fast_model_name: Optional[str] = None
     reference_dir: Optional[str] = None
