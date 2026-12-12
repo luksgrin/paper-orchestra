@@ -149,10 +149,13 @@ DRAFT = _doc("Draft \\emph{text}.")
 
 
 def _worklog(statuses):
-    points = [
-        {"point": f"p{i}", "status": s, "change": ""} for i, s in enumerate(statuses)
-    ]
-    return json.dumps({"review_points": points, "actions_taken": []})
+    plan = {"addressed_weaknesses": [], "integrated_answers": [], "actions_taken": []}
+    for i, status in enumerate(statuses):
+        key = (
+            "addressed_weaknesses" if status == "addressed" else "needs_new_experiments"
+        )
+        plan.setdefault(key, []).append(f"point {i}")
+    return json.dumps(plan)
 
 
 def _refined(body, statuses=("addressed",)):
@@ -389,7 +392,7 @@ def test_refinement_prompt_has_labelled_sections_and_macros(cra, fake, tmp_path)
         "TASK",
     ):
         assert f"=== {label}" in user
-    assert '"status" is exactly one of' in refine.system
+    assert '"needs_new_experiments"' in refine.system
 
 
 # --- contracts ---------------------------------------------------------------------

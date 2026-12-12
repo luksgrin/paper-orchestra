@@ -329,16 +329,15 @@ Return the edits that make this source compile, in the required format."""
 
     @staticmethod
     def _addressed_count(plan) -> int:
-        """How many review points the refiner reports as addressed; -1 if
-        its worklog has no review_points list."""
-        points = plan.get("review_points") if isinstance(plan, dict) else None
-        if not isinstance(points, list):
+        """How many review points the refiner reports as addressed
+        (addressed weaknesses plus integrated answers); -1 if its worklog
+        does not say."""
+        if not isinstance(plan, dict):
             return -1
-        return sum(
-            1
-            for p in points
-            if isinstance(p, dict) and str(p.get("status", "")).lower() == "addressed"
-        )
+        lists = [plan.get("addressed_weaknesses"), plan.get("integrated_answers")]
+        if not any(isinstance(x, list) for x in lists):
+            return -1
+        return sum(len(x) for x in lists if isinstance(x, list))
 
     def _extract_scores(self, review: dict) -> dict:
         """Extracts numerical scores from the review dictionary for comparison."""
