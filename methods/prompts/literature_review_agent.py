@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from utils.latex_checks import MACRO_RULES
-from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
+from utils.prompt_utils import HONEST_SCOPING_RULES, UNIVERSAL_NO_LEAKAGE_PROMPT
 
 literature_review_agent_writter_prompt = (
     """Role: Senior AI Researcher.
@@ -39,6 +39,9 @@ CITATION REQUIREMENTS:
 - Related Work: Do deep comparative citations. Group distinct works (e.g., "Several methods [A, B, C]...").
 - Ensure every \\cite{{key}} corresponds exactly to a key in 'citation_checklist'.
 - CRITICAL TIMELINE RULE: Do not treat any papers published after {cutoff_date} as prior baselines to beat. Treat them strictly as concurrent work.
+- """
+    + HONEST_SCOPING_RULES
+    + """
 - CRITICAL EVALUATION RULE: Do not claim our method beats or achieves State-of-the-Art over a specific cited paper UNLESS that paper is explicitly evaluated against in 'project_experimental_log'. Frame other recent papers strictly as concurrent, orthogonal, or conceptual work.
 - You need to return the full code for the new 'template.tex', where the two empty sections (Introduction and Related Work) are now filled in, 
   while all the other code (packages, styles, and other sections) are identical to the original 'template.tex'.

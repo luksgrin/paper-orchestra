@@ -118,6 +118,8 @@ python paper_writing_cli.py \
 *   `--reflection_model_name`: LLM for reflection agents.
 *   `--backend`: LLM backend for every model call (`gemini`, `openai`, or an agent CLI: `claude-code`, `opencode`, `codex`). By default it is chosen per model name: names containing `gpt`, `o1` or `o3` go to OpenAI, everything else to Gemini. Can also be set with the `PAPER_ORCHESTRA_BACKEND` environment variable.
 *   `--restart`: Start over in an existing `--output_dir`, discarding its recorded progress and cached model calls.
+*   `--max_reflections`: Content-refinement iterations (review, revise, re-review, keep or revert). Default: `1`; the original pipeline used 3.
+*   `--refinement_patience`: With more than one iteration, stop early after this many accepted iterations without an overall-score gain, or when the refiner reports nothing it can address. Default: off.
 *   `--restart-from <stage>`: Rerun from one stage on with fresh model calls, keeping the earlier stages. Stages, in order: `outline`, `literature`, `plotting`, `section_writing`, `refinement`, `compile`.
 
 ### Choosing models: `paper-orchestra.toml`
@@ -205,6 +207,14 @@ Figures are designed for the size they are printed at: the text width (diagrams)
 - With `auto` and no OS sandbox available, a one-line warning says isolation is reduced; `process` skips the OS sandbox. At process level the code can read your files, write outside the scratch directory and use the network.
 
 Neither level protects against a kernel or sandbox escape. Run the pipeline on materials you trust. The level used is recorded in `run_state.json` under the plotting stage.
+
+### Reviewer scores and rubric versions
+The refinement loop and the `autoraters/agent_review.py` autorater score papers with an AgentReview-style rubric. Every review records the rubric it used as `"RubricVersion"`:
+
+- `agentreview-v1`: the original rubric. Overall 1-10, but anchored only at 1, 3, 5, 6, 8 and 10; sub-axes 1-4.
+- `agentreview-v2` (the default): every Overall value from 1 to 10 has an anchor (the original anchors are unchanged), and the sub-axes are scored 1-10.
+
+**Scores from the two versions are not comparable.** Do not compare or average reviews with different `RubricVersion` values, and do not compare v2 scores with results reported for the original PaperOrchestra. The original rubric remains available (`perform_review_agentreview(..., rubric_version="agentreview-v1")`).
 
 ### Resuming a run
 A run records its progress in `<output_dir>/run_state.json` and caches every model call in `<output_dir>/.llm_cache/`. Re-running the same command with the same `--output_dir` resumes it: finished stages whose inputs are unchanged are skipped, and the interrupted stage replays its completed model calls from the cache instead of calling the model again. A stage is rerun (with every stage after it) when its inputs change: the raw materials, the template, a model name, the backend, or the agent and prompt code it uses. A resumed run keeps its original `--research_cutoff` unless you pass one.

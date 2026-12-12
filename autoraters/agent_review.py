@@ -12,6 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""AgentReview-style peer review, used by the refinement loop and as an
+autorater.
+
+Rubric versions (recorded as "RubricVersion" in every review this module
+returns):
+
+* ``agentreview-v1``: the original rubric. Overall 1-10 anchored only at
+  1/3/5/6/8/10; sub-axes 1-4.
+* ``agentreview-v2``: the current default. Every Overall value 1-10 has an
+  anchor (the original anchors are unchanged; 2, 4, 7 and 9 are added between
+  them), and the sub-axes are scored 1-10 with the same meaning per band.
+
+Scores from different rubric versions are NOT comparable: a 5 under v1 and
+a 5 under v2 are different measurements, and v2 sub-axes are on a 1-10
+scale instead of 1-4.
+"""
+
 import os
 import json
 import re
@@ -99,11 +116,63 @@ AGENT_REVIEW_RUBRICS = (
     f"* 1: {SCORE_CALCULATION[1]}. "
 )
 
+RUBRIC_V1 = "agentreview-v1"
+RUBRIC_V2 = "agentreview-v2"
+REVIEW_RUBRIC_VERSION = RUBRIC_V2  # recorded as "RubricVersion" in reviews
+
+# v2: the original anchors (10, 8, 6, 5, 3, 1) unchanged, with 9, 7, 4 and 2
+# placed between them so that every integer is a usable step.
+SCORE_CALCULATION_V2 = {
+    10: SCORE_CALCULATION[10],
+    9: "Between 8 and 10: among the top 5% of papers. All claims are convincingly supported and the work is clearly original; only minor points could be improved",
+    8: SCORE_CALCULATION[8],
+    7: "Between 6 and 8: the major claims are well supported and only minor points need more support or details. The method is clearly original and useful beyond this paper. I lean towards acceptance",
+    6: SCORE_CALCULATION[6],
+    5: SCORE_CALCULATION[5],
+    4: "Between 3 and 5: several main claims are not supported, or a major methodological problem undermines the conclusions. The contribution is limited. I would reject, but parts of the work are sound",
+    3: SCORE_CALCULATION[3],
+    2: "Between 1 and 3: serious flaws in the method or the evidence; the contribution is unclear",
+    1: SCORE_CALCULATION[1],
+}
+
+AGENT_REVIEW_RUBRICS_V2 = (
+    "".join(f"* {k}: {SCORE_CALCULATION_V2[k]};\n" for k in range(10, 1, -1))
+    + f"* 1: {SCORE_CALCULATION_V2[1]}.\n"
+    + "Use every integer that fits; do not restrict yourself to a few values. "
+)
+
+# Valid range of each score, per rubric version.
+SCORE_LIMITS = {
+    RUBRIC_V1: {
+        **{
+            axis: (1, 4)
+            for axis in (
+                "Originality",
+                "Quality",
+                "Clarity",
+                "Significance",
+                "Soundness",
+                "Presentation",
+                "Contribution",
+            )
+        },
+        "Overall": (1, 10),
+        "Confidence": (1, 5),
+    },
+}
+SCORE_LIMITS[RUBRIC_V2] = {
+    **{axis: (1, 10) for axis in SCORE_LIMITS[RUBRIC_V1] if axis != "Confidence"},
+    "Confidence": (1, 5),
+}
+
 # --- PROMPT GENERATORS ---
 
 
 def get_agentreview_system_prompt(
-    is_knowledgeable=True, is_responsible=True, is_benign=True
+    is_knowledgeable=True,
+    is_responsible=True,
+    is_benign=True,
+    rubric_version=REVIEW_RUBRIC_VERSION,
 ):
     """
     Constructs the system prompt based on AgentReview's role_descriptions.py.
@@ -126,7 +195,10 @@ def get_agentreview_system_prompt(
     else:
         bio += "Intention: As a mean reviewer, your reviewing style is often harsh and overly critical, with a tendency towards negative bias. Your reviews may focus excessively on faults, sometimes overlooking the paper's merits.\n\n"
 
-    bio += f"## Rubrics for Overall Rating\n{AGENT_REVIEW_RUBRICS}"
+    rubrics = (
+        AGENT_REVIEW_RUBRICS if rubric_version == RUBRIC_V1 else AGENT_REVIEW_RUBRICS_V2
+    )
+    bio += f"## Rubrics for Overall Rating\n{rubrics}"
 
     return bio
 
@@ -135,7 +207,7 @@ def get_agentreview_system_prompt(
 # The written part is asked for as a deliverable (an assessment addressed to
 # the authors), not as the model's reasoning: requests for a model's
 # internal reasoning are refused by some providers.
-AGENTREVIEW_INSTRUCTIONS = """
+AGENTREVIEW_INSTRUCTIONS_V1 = """
 Respond in the following format:
 
 ASSESSMENT:
@@ -171,6 +243,47 @@ In <JSON>, provide the review in JSON format with the following fields in the or
 For the "Decision" field, don't use Weak Accept, Borderline Accept, Borderline Reject, or Strong Reject. Instead, only use Accept or Reject.
 This JSON will be automatically parsed, so ensure the format is precise."""
 
+AGENTREVIEW_INSTRUCTIONS = """
+Respond in the following format:
+
+ASSESSMENT:
+<ASSESSMENT>
+
+REVIEW JSON:
+```json
+<JSON>
+```
+
+In <ASSESSMENT>, write a short assessment of the paper for its authors: the main strengths and weaknesses that your scores rest on.
+Be specific to this paper; do not make generic comments.
+Keep it to a few paragraphs.
+
+In <JSON>, provide the review in JSON format with the following fields in the order:
+- "Summary": A summary of the paper content and its contributions.
+- "Strengths": A list of strengths of the paper.
+- "Weaknesses": A list of weaknesses of the paper.
+- "Originality": A rating from 1 to 10 (1-2 low, 3-4 medium, 5-7 high, 8-10 very high).
+- "Quality": A rating from 1 to 10 (1-2 low, 3-4 medium, 5-7 high, 8-10 very high).
+- "Clarity": A rating from 1 to 10 (1-2 low, 3-4 medium, 5-7 high, 8-10 very high).
+- "Significance": A rating from 1 to 10 (1-2 low, 3-4 medium, 5-7 high, 8-10 very high).
+- "Questions": A set of clarifying questions to be answered by the paper authors.
+- "Limitations": A set of limitations and potential negative societal impacts of the work.
+- "Ethical Concerns": A boolean value indicating whether there are ethical concerns.
+- "Soundness": A rating from 1 to 10 (1-2 poor, 3-4 fair, 5-7 good, 8-10 excellent).
+- "Presentation": A rating from 1 to 10 (1-2 poor, 3-4 fair, 5-7 good, 8-10 excellent).
+- "Contribution": A rating from 1 to 10 (1-2 poor, 3-4 fair, 5-7 good, 8-10 excellent).
+- "Overall": A rating from 1 to 10 (very strong reject to award quality), following the rubric; any integer is allowed.
+- "Confidence": A rating from 1 to 5 (low, medium, high, very high, absolute).
+- "Decision": A decision that has to be one of the following: Accept, Reject.
+
+For the "Decision" field, don't use Weak Accept, Borderline Accept, Borderline Reject, or Strong Reject. Instead, only use Accept or Reject.
+This JSON will be automatically parsed, so ensure the format is precise."""
+
+AGENTREVIEW_INSTRUCTIONS_BY_RUBRIC = {
+    RUBRIC_V1: AGENTREVIEW_INSTRUCTIONS_V1,
+    RUBRIC_V2: AGENTREVIEW_INSTRUCTIONS,
+}
+
 
 def perform_review_agentreview(
     text,
@@ -178,14 +291,20 @@ def perform_review_agentreview(
     num_review_ensemble=3,
     temperature=0.75,
     reviewer_system_prompt=None,
-    review_instruction_form=AGENTREVIEW_INSTRUCTIONS,
+    review_instruction_form=None,
+    rubric_version=REVIEW_RUBRIC_VERSION,
 ):
     print(f"Start paper reviewing using model: `{model_name}`")
     # Generate the "Best Case" AgentReview persona
     if reviewer_system_prompt is None:
         reviewer_system_prompt = get_agentreview_system_prompt(
-            is_knowledgeable=True, is_responsible=True, is_benign=True
+            is_knowledgeable=True,
+            is_responsible=True,
+            is_benign=True,
+            rubric_version=rubric_version,
         )
+    if review_instruction_form is None:
+        review_instruction_form = AGENTREVIEW_INSTRUCTIONS_BY_RUBRIC[rubric_version]
     base_prompt = review_instruction_form
     base_prompt += f"""
 Here is the paper you are asked to review:
@@ -217,7 +336,9 @@ Here is the paper you are asked to review:
                 "ensemble reviews succeeded; continuing with those."
             )
         try:
-            review = get_meta_review(model_name, temperature, parsed_reviews)
+            review = get_meta_review(
+                model_name, temperature, parsed_reviews, rubric_version
+            )
         except llm.RunStopError:
             raise
         except Exception as e:
@@ -225,17 +346,8 @@ Here is the paper you are asked to review:
             review = None
         if review is None:
             review = parsed_reviews[0]
-        for score, limits in [
-            ("Originality", (1, 4)),
-            ("Quality", (1, 4)),
-            ("Clarity", (1, 4)),
-            ("Significance", (1, 4)),
-            ("Soundness", (1, 4)),
-            ("Presentation", (1, 4)),
-            ("Contribution", (1, 4)),
-            ("Overall", (1, 10)),
-            ("Confidence", (1, 5)),
-        ]:
+        ensemble_scores = {}
+        for score, limits in SCORE_LIMITS[rubric_version].items():
             scores = []
             for r in parsed_reviews:
                 if score in r:
@@ -247,6 +359,10 @@ Here is the paper you are asked to review:
                         pass
             if scores:
                 review[score] = int(round(np.mean(scores)))
+                ensemble_scores[score] = scores
+        # The individual reviewers' scores, for analysis (the rounded mean
+        # above is what the refinement loop compares).
+        review["EnsembleScores"] = ensemble_scores
     else:
         try:
             response = _call_text(
@@ -257,6 +373,8 @@ Here is the paper you are asked to review:
         except Exception as e:
             _raise_no_review([e], 1)
         review = response["parsed_response"]
+    if isinstance(review, dict):
+        review["RubricVersion"] = rubric_version
     return review
 
 
@@ -281,7 +399,7 @@ Your job is to aggregate the reviews into a single meta-review in the same forma
 You are an inclusive area chair. You tend to hear from all reviewers' opinions and combine them with your own judgments to make the final decision."""
 
 
-def get_meta_review(model, temperature, reviews):
+def get_meta_review(model, temperature, reviews, rubric_version=REVIEW_RUBRIC_VERSION):
     review_text = ""
     for i, r in enumerate(reviews):
         review_text += f"""
@@ -290,7 +408,7 @@ Review {i + 1}/{len(reviews)}:
 {json.dumps(r)}
 ```
 """
-    base_prompt = AGENTREVIEW_INSTRUCTIONS + review_text
+    base_prompt = AGENTREVIEW_INSTRUCTIONS_BY_RUBRIC[rubric_version] + review_text
     response = _call_text(
         base_prompt,
         model,

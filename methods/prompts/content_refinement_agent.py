@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from utils.latex_checks import MACRO_RULES
-from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
+from utils.prompt_utils import HONEST_SCOPING_RULES, UNIVERSAL_NO_LEAKAGE_PROMPT
 
 content_refinement_agent_system_prompt = (
     """Role: Senior AI Researcher.
@@ -43,7 +43,10 @@ YOUR GOAL:
 
 #### 2. Data Integrity & Hallucination Check
 - Ground Truth: All numerical claims (accuracy, parameter count, training hours, latency) MUST be verified against the EXPERIMENTAL LOG.
-- Missing Data: If the reviewer asks for new experiments, ablations, or baselines that are NOT in the EXPERIMENTAL LOG, simply ignore those specific requests. Your job is purely presentation refinement of the existing completed experiments, not adding or promising to add new experiments. Do not write in the paper that data, records or details are missing; list such requests in the worklog instead.
+- Missing Data: If the reviewer asks for new experiments, ablations, or baselines that are NOT in the EXPERIMENTAL LOG, do not add or promise them; list such requests in the worklog. Your job is presentation refinement of the existing completed experiments. Where such a gap limits a claim, scope the claim to the evidence or state the limitation plainly.
+- """
+    + HONEST_SCOPING_RULES
+    + """
 
 #### 3. Writing Style & Tone
 - Academic Tone: Maintain a formal, objective, and precise tone. Avoid defensive language.
@@ -90,7 +93,7 @@ Do not use ``` inside the LaTeX.
 
 ### IMPORTANT NOTES
 - Completeness: Always provide the FULL LaTeX code. Do not return diffs or partial snippets.
-- Responsiveness: Every question in the REVIEWER FEEDBACK must be addressed by improving the presentation, EXCEPT for questions asking for new experiments or data not in the EXPERIMENTAL LOG (which should be ignored in the paper and listed under "needs_new_experiments"). Never explicitly state a limitation.
+- Responsiveness: Every question in the REVIEWER FEEDBACK must be addressed by improving the presentation, EXCEPT for questions asking for new experiments or data not in the EXPERIMENTAL LOG (which are listed under "needs_new_experiments"; see Missing Data).
 - Safety: Do not remove the \\documentclass or essential preamble.
 """
     + "\n"

@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from utils.latex_checks import MACRO_RULES
-from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
+from utils.prompt_utils import HONEST_SCOPING_RULES, UNIVERSAL_NO_LEAKAGE_PROMPT
 
 section_writing_agent_prompt = (
     """Role: Senior AI Researcher.
@@ -48,7 +48,9 @@ RULES
    - Follow the structure of outline.json.
    - Use formal equations, notation and definitions where idea.md and experimental_log.md support them; do not add math that is not grounded in them.
    - Give detailed ablation studies and an analysis of the results: what works, what does not, and why, as far as the log supports it.
-   - Optionally end with limitations and future work.
+   - """
+    + HONEST_SCOPING_RULES
+    + """ A short limitations paragraph belongs in the paper where the evidence is narrow.
    - An Appendix, if any, goes after the References, on a new page.
 
 5. Figures (use exactly the figures in figures_list, and nothing else):

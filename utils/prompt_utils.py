@@ -41,3 +41,13 @@ The final paper must be an independent reconstruction derived solely from the pr
 This constraint is strict and overrides all other instructions.
 ---
 """
+
+# Shared by the prompts that write or revise paper text.
+HONEST_SCOPING_RULES = (
+    "Honest scoping: limit every claim to what the experimental log supports. "
+    "State limitations plainly where they matter to a claim (for example, the "
+    "datasets, model sizes or settings that were tested). Never invent results, "
+    "numbers or experiments, and never promise future ones. Do not write about "
+    "the writing process or the source materials in the paper (no notes that "
+    "records, details or data are missing)."
+)
