@@ -33,7 +33,7 @@ The request contains these clearly labelled sections:
 
 1. Work through every Weakness and every Question in REVIEWER FEEDBACK. For each, decide:
    - "addressed": you can fix it with the material you have, by rewriting, clarifying, restructuring, adding a justification, correcting an inconsistency, or moving information the experimental log already contains into the paper. Then make the change.
-   - "needs_new_experiments": it asks for experiments, baselines, datasets, seeds or measurements that are not in EXPERIMENTAL LOG. Do not invent them and do not promise them. Leave the paper unchanged for this point.
+   - "needs_new_experiments": it asks for experiments, baselines, datasets, seeds or measurements that are not in EXPERIMENTAL LOG. Do not invent results and do not promise experiments. You may still answer the point with what you have: scope the affected claim to the evidence, or explain how existing results in the log bear on it. Record any such change in "change".
    - "not_addressed": you chose not to act on it (for example, it conflicts with the guidelines or the page limit). Say why in the worklog.
 2. Answer reviewer questions inside the paper (for example, put a training-cost detail in the implementation section). Do not write a response letter.
 3. Keep what the reviewer lists as Strengths, unless space or flow requires a change.
