@@ -280,34 +280,103 @@ def reconstruct_abstract(inverted: Optional[Dict[str, List[int]]]) -> str:
     return " ".join(positions[p] for p in sorted(positions))
 
 
-def published_version(w: Dict) -> Optional[Dict]:
-    """The published (journal or conference) version of an OpenAlex work:
-    {"venue", "venueType", "year", "date", "doi"}, or None when it cannot be
-    established: no location marked as the published version of a journal or
-    conference source, or the work itself is typed as a preprint (its year
-    would then be the preprint's)."""
-    if w.get("type") == "preprint":
+def is_workshop(venue: Optional[str]) -> bool:
+    return "workshop" in (venue or "").lower()
+
+
+def choose_published(candidates, cutoff: Optional[str] = None) -> Optional[Dict]:
+    """The version to cite among a paper's published (peer-reviewed) versions:
+    only those published before the cutoff count; the earliest year wins (a
+    conference paper over its later journal republication); in the same
+    year a main-conference or journal version beats a workshop version, and
+    a conference version beats a journal version. None if there is none."""
+    ok = [
+        c
+        for c in candidates or []
+        if c.get("venue")
+        and c.get("year")
+        and (
+            not cutoff
+            or su._is_date_valid(c.get("date") or f"{c['year']}-12-31", None, cutoff)
+        )
+    ]
+    if not ok:
         return None
-    for loc in [w.get("primary_location")] + list(w.get("locations") or []):
+    return min(
+        ok,
+        key=lambda c: (
+            c["year"],
+            is_workshop(c["venue"]),
+            0 if c.get("venueType") == "conference" else 1,
+        ),
+    )
+
+
+def published_versions(w: Dict) -> List[Dict]:
+    """The journal or conference versions an OpenAlex work lists, each as
+    {"venue", "venueType", "year", "date", "doi", "workshop"}.
+
+    The primary location counts when OpenAlex marks it as the published
+    version; it takes the work's date and DOI. Another location counts when
+    it is marked published or unmarked, and only with a year: from its
+    landing-page URL (e.g. proceedings.neurips.cc/paper/2020/...), else the
+    work's year when it is marked published. A work typed as a preprint has
+    none (its year would be the preprint's)."""
+    if w.get("type") == "preprint":
+        return []
+    primary = w.get("primary_location") or {}
+    doi = _norm_doi(w.get("doi"))
+    if doi and doi.startswith("10.48550/"):  # arXiv's own DOI
+        doi = None
+    out, seen = [], set()
+    for loc in [primary] + list(w.get("locations") or []):
         src = (loc or {}).get("source") or {}
-        if (
-            loc
-            and loc.get("version") == "publishedVersion"
-            and src.get("type") in ("journal", "conference")
-            and src.get("display_name")
+        if src.get("type") not in ("journal", "conference") or not src.get(
+            "display_name"
         ):
-            venue, kind = normalize_venue(src["display_name"])
-            doi = _norm_doi(w.get("doi"))
-            if doi and doi.startswith("10.48550/"):  # arXiv's own DOI
-                doi = None
-            return {
+            continue
+        version = loc.get("version")
+        venue, kind = normalize_venue(src["display_name"])
+        landing = loc.get("landing_page_url") or ""
+        if loc is primary or (loc == primary and primary):
+            if version != "publishedVersion":
+                continue
+            year, date, loc_doi = (
+                w.get("publication_year"),
+                w.get("publication_date"),
+                doi,
+            )
+        else:
+            if version not in ("publishedVersion", None):
+                continue
+            m = re.search(r"(?<!\d)(?:19|20)\d\d(?!\d)", landing)
+            if m:
+                year = int(m.group(0))
+            elif version == "publishedVersion":
+                year = w.get("publication_year")
+            else:
+                continue
+            date = None
+            loc_doi = doi if doi and doi in landing.lower() else None
+        if (venue, year) in seen:
+            continue
+        seen.add((venue, year))
+        out.append(
+            {
                 "venue": venue,
                 "venueType": kind or src["type"],
-                "year": w.get("publication_year"),
-                "date": w.get("publication_date"),
-                "doi": doi,
+                "year": year,
+                "date": date,
+                "doi": loc_doi,
+                "workshop": is_workshop(venue),
             }
-    return None
+        )
+    return out
+
+
+def published_version(w: Dict) -> Optional[Dict]:
+    """The version of an OpenAlex work to cite (see choose_published)."""
+    return choose_published(published_versions(w))
 
 
 def parse_openalex_work(w: Dict) -> Dict:
@@ -396,7 +465,7 @@ OPENALEX_WORK_SELECT = (
 
 def openalex_work_by_doi(doi: str) -> Optional[Dict]:
     """The OpenAlex work with this DOI (a singleton lookup: free, not counted
-    against the daily budget) as {"title", "citationCount", "published"},
+    against the daily budget) as {"title", "citationCount", "versions"},
     or None. OpenAlex merges a preprint with its published version, so an
     arXiv DOI often leads to the conference or journal paper."""
     rsp = _openalex_get(f"{OPENALEX_URL}/doi:{doi}", {"select": OPENALEX_WORK_SELECT})
@@ -407,8 +476,116 @@ def openalex_work_by_doi(doi: str) -> Optional[Dict]:
     return {
         "title": " ".join((w.get("display_name") or "").split()),
         "citationCount": count if isinstance(count, int) else None,
-        "published": published_version(w),
+        "versions": published_versions(w),
     }
+
+
+# --- venue resolution by title (for papers still cited as preprints) ----------
+
+CROSSREF_URL = "https://api.crossref.org/works"
+CROSSREF_HOST = "api.crossref.org"
+# https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/:
+# the public pool allows 1 query per second, one at a time. No contact
+# details are sent, so requests stay in the public pool.
+CROSSREF_INTERVAL = 1.1
+CROSSREF_MAX_WAIT = 60.0
+_CROSSREF_TYPES = ("proceedings-article", "journal-article", "book-chapter")
+
+
+def _titles_match(a: str, b: str) -> bool:
+    return fuzz_ratio(a.lower(), b.lower()) >= 90 and su.titles_agree(a, b)
+
+
+def crossref_candidate(item: Dict) -> Optional[Dict]:
+    """A published version from a Crossref work, or None. The venue comes
+    from the event name or a container title naming a known venue; an
+    unknown venue is accepted only for a journal article or a proceedings
+    article (named after its container), never for a book chapter."""
+    kind = item.get("type")
+    if kind not in _CROSSREF_TYPES:
+        return None
+    names = [(item.get("event") or {}).get("name")] + list(
+        item.get("container-title") or []
+    )
+    venue = venue_kind = None
+    for name in names:
+        if name:
+            canonical, k = normalize_venue(name)
+            if k:
+                venue, venue_kind = canonical, k
+                break
+    if venue is None:
+        container = (item.get("container-title") or [None])[0]
+        if kind == "book-chapter" or not container:
+            return None
+        venue = normalize_venue(container)[0]
+        venue_kind = "journal" if kind == "journal-article" else "conference"
+    parts = ((item.get("issued") or {}).get("date-parts") or [[None]])[0]
+    year = parts[0] if parts and isinstance(parts[0], int) else None
+    date = (
+        f"{parts[0]:04d}-{parts[1]:02d}-{parts[2]:02d}"
+        if len(parts) == 3 and all(isinstance(x, int) for x in parts)
+        else None
+    )
+    return {
+        "venue": venue,
+        "venueType": venue_kind,
+        "year": year,
+        "date": date,
+        "doi": _norm_doi(item.get("DOI")),
+        "workshop": is_workshop(venue),
+    }
+
+
+def crossref_versions(title: str) -> Optional[List[Dict]]:
+    """Published versions of a title found on Crossref (titles must match),
+    or None when the lookup failed."""
+    rsp = su.http_get(
+        CROSSREF_URL,
+        {
+            "query.bibliographic": title,
+            "rows": 10,
+            "select": "DOI,title,type,container-title,issued,event",
+        },
+        host=CROSSREF_HOST,
+        interval=CROSSREF_INTERVAL,
+        max_total_wait=CROSSREF_MAX_WAIT,
+        timeout=30,
+    )
+    if rsp.status != "ok" or not isinstance(rsp.data, dict):
+        return None
+    out = []
+    for item in (rsp.data.get("message") or {}).get("items") or []:
+        found = (item.get("title") or [""])[0]
+        if found and _titles_match(title, found):
+            cand = crossref_candidate(item)
+            if cand:
+                out.append(cand)
+    return out
+
+
+def openalex_title_versions(title: str) -> Optional[List[Dict]]:
+    """Published versions of a title found by an OpenAlex search (one search
+    from the daily budget), or None when the lookup failed."""
+    rsp = _openalex_get(
+        OPENALEX_URL,
+        {"search": _query_words(title), "per_page": 10, "select": OPENALEX_SELECT},
+    )
+    if rsp.status != "ok" or not isinstance(rsp.data, dict):
+        return None
+    out = []
+    for w in rsp.data.get("results") or []:
+        found = " ".join((w.get("display_name") or "").split())
+        if found and _titles_match(title, found):
+            out.extend(published_versions(w))
+    return out
+
+
+# Looked up by name at call time, so tests can replace them.
+VENUE_LOOKUPS: Dict[str, Callable[[str], Optional[List[Dict]]]] = {
+    "crossref_versions": lambda title: crossref_versions(title),
+    "openalex_title_versions": lambda title: openalex_title_versions(title),
+}
 
 
 # --- the chain --------------------------------------------------------------------
@@ -457,9 +634,15 @@ class SourceChain:
     results are still used)."""
 
     def __init__(
-        self, order: Optional[List[str]] = None, max_consecutive_rate_limited: int = 5
+        self,
+        order: Optional[List[str]] = None,
+        max_consecutive_rate_limited: int = 5,
+        resolve_venues: bool = True,
     ):
         self.order = resolve_order(order)
+        # Look up the published venue of papers still cited as preprints
+        # (Crossref, then an OpenAlex search; see resolve_venue).
+        self.resolve_venues = resolve_venues
         unknown = [s for s in self.order if s not in SOURCE_NAMES]
         if unknown:
             raise ValueError(
@@ -547,7 +730,7 @@ class SourceChain:
         if OPENALEX not in self.order or OPENALEX in self.disabled:
             return None
         return llm.cache.memoize_json(
-            "openalex_works", ["work_by_doi", doi], lambda: openalex_work_by_doi(doi)
+            "openalex_works", ["work_versions", doi], lambda: openalex_work_by_doi(doi)
         )
 
     def _complete(self, paper: Dict, cutoff: Optional[str] = None) -> Dict:
@@ -575,50 +758,82 @@ class SourceChain:
             )
         if paper.get("venueType") == "preprint":
             published = self.published_for(paper, work, cutoff)
+            if published is None and self.resolve_venues:
+                published = self.resolve_venue(paper, cutoff)
             if published is not None:
                 paper = apply_published(paper, published)
         return paper
 
+    def resolve_venue(self, paper: Dict, cutoff: Optional[str]) -> Optional[Dict]:
+        """For a paper no free lookup could place: its published version from
+        a title search on Crossref (free), then, if Crossref has none, on
+        OpenAlex (one search from the daily budget). Titles must match and
+        the choice follows choose_published. Results, including "no published
+        version", are cached; failed lookups are not."""
+        title = paper.get("title") or ""
+        if not title:
+            return None
+        steps = [("crossref title search", "crossref_versions", crossref_versions)]
+        if OPENALEX in self.order and OPENALEX not in self.disabled:
+            steps.append(
+                (
+                    "openalex title search",
+                    "openalex_title_versions",
+                    openalex_title_versions,
+                )
+            )
+        for via, tag, lookup in steps:
+            versions = llm.cache.memoize_json(
+                "venue_lookup", [tag, title], lambda: VENUE_LOOKUPS[tag](title)
+            )
+            self.stats[
+                ("venues", via if versions is not None else f"{via} failed")
+            ] += 1
+            chosen = choose_published(versions, cutoff)
+            if chosen is not None:
+                self.stats[("venues", f"{via}: venue found")] += 1
+                return dict(chosen, via=via)
+        return None
+
     def published_for(self, paper, work, cutoff) -> Optional[Dict]:
-        """The published version of a preprint record, or None. Tried in
-        order, and only accepted when the titles agree (score >= 90):
-        1. the OpenAlex work behind the arXiv DOI (OpenAlex merges versions);
-        2. the OpenAlex work behind the journal DOI that arXiv lists;
-        3. a known venue and year named in arXiv's journal-ref.
-        A version published after the cutoff is ignored: the preprint was what
-        existed then."""
+        """The published version of a preprint record from the free
+        lookups, or None. Candidates, each only when the titles agree
+        (score >= 90): the published versions of the OpenAlex work behind the
+        arXiv DOI (OpenAlex merges versions) and behind the journal DOI that
+        arXiv lists, and a known venue and year named in arXiv's journal-ref.
+        choose_published picks one; a version published after the cutoff is
+        ignored (the preprint was what existed then)."""
         title = (paper.get("title") or "").lower()
 
         def same_title(other):
             return fuzz_ratio(title, (other or "").lower()) >= 90
 
-        found = None
-        if work and work.get("published") and same_title(work["title"]):
-            found = dict(work["published"], via="openalex")
+        candidates = []
+        if work and same_title(work["title"]):
+            candidates += [dict(v, via="openalex") for v in work.get("versions") or []]
         doi = (paper.get("externalIds") or {}).get("DOI")
-        if found is None and doi and not doi.startswith("10.48550/"):
+        if doi and not doi.startswith("10.48550/"):
             other = self._work(doi)
-            if other and other.get("published") and same_title(other["title"]):
-                found = dict(other["published"], via="openalex (arXiv DOI)")
-        if found is None:
-            named = venue_in_text(paper.get("journalRef"))
-            if named:
-                venue, kind, year = named
-                found = {
+            if other and same_title(other["title"]):
+                candidates += [
+                    dict(v, via="openalex (arXiv DOI)")
+                    for v in other.get("versions") or []
+                ]
+        named = venue_in_text(paper.get("journalRef"))
+        if named:
+            venue, kind, year = named
+            candidates.append(
+                {
                     "venue": venue,
                     "venueType": kind,
                     "year": year,
                     "date": None,
                     "doi": doi if doi and not doi.startswith("10.48550/") else None,
+                    "workshop": is_workshop(venue),
                     "via": "arXiv journal-ref",
                 }
-        if found is None or not found.get("venue") or not found.get("year"):
-            return None
-        if cutoff and not su._is_date_valid(
-            found.get("date") or f"{found['year']}-12-31", None, cutoff
-        ):
-            return None
-        return found
+            )
+        return choose_published(candidates, cutoff)
 
     def summary_lines(self) -> List[str]:
         """Per-source outcome counts, one line per source in chain order."""
@@ -631,6 +846,12 @@ class SourceChain:
                 f"{r}: {n}" for r, n in sorted(counts.items(), key=lambda kv: -kv[1])
             )
             lines.append(f"{SOURCE_LABELS[source]}: {parts}")
+        venues = {r: n for (s, r), n in self.stats.items() if s == "venues"}
+        if venues:
+            lines.append(
+                "venue lookup for remaining preprints: "
+                + ", ".join(f"{r}: {n}" for r, n in sorted(venues.items()))
+            )
         return lines
 
 

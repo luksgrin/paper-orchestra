@@ -42,6 +42,59 @@ def latex_escape(text) -> str:
     return _ESCAPE_RE.sub(lambda m: _ESCAPES[m.group(0)], text)
 
 
+_WORD_RE = re.compile(r"[^\W_]+")
+
+
+def _escape_chars(text: str) -> str:
+    return _ESCAPE_RE.sub(lambda m: _ESCAPES[m.group(0)], text)
+
+
+def _needs_protection(word: str, prev: str) -> bool:
+    """Whether BibTeX must keep this word's capitalization: mixed case after
+    the first letter (ViT, DeiT, AdamW, ImageNet, bert2BERT), an acronym of
+    two or more capitals (BERT, CIFAR), capitals with digits (3D), or a
+    single capital after a hyphen (PHI-S)."""
+    upper = sum(c.isupper() for c in word)
+    lower = sum(c.islower() for c in word)
+    if upper == 0:
+        return False
+    if lower and any(c.isupper() for c in word[1:]):
+        return True
+    if not lower and upper >= 2:
+        return True
+    if not lower and any(c.isdigit() for c in word):
+        return True
+    return not lower and len(word) == 1 and prev.endswith("-")
+
+
+def bibtex_title(title) -> str:
+    """The title escaped for BibTeX, with braces around the words whose
+    capitalization the bibliography style must not change (see
+    _needs_protection), and around a capitalized word that starts a new
+    sentence after "?" or "!" (styles already keep the word after a colon).
+    A title from a source in all capitals or all lowercase is left to the
+    style: protecting it would keep the shouting, and there is nothing to
+    protect in lowercase."""
+    if title is None:
+        return ""
+    text = " ".join(str(title).split())
+    if not any(c.islower() for c in text) or not any(c.isupper() for c in text):
+        return latex_escape(text)
+    out, pos = [], 0
+    for m in _WORD_RE.finditer(text):
+        prev = text[pos : m.start()]
+        out.append(_escape_chars(prev))
+        word = m.group(0)
+        sentence_start = re.search(r"[?!]\s+$", text[: m.start()]) is not None
+        if _needs_protection(word, prev) or (sentence_start and word[0].isupper()):
+            out.append("{" + word + "}")
+        else:
+            out.append(word)
+        pos = m.end()
+    out.append(_escape_chars(text[pos:]))
+    return "".join(out)
+
+
 def bibtex_entry(p) -> str:
     """One entry for a PaperData-like object.
 
@@ -53,7 +106,7 @@ def bibtex_entry(p) -> str:
     - Otherwise: @inproceedings with the venue as booktitle.
     """
     authors = " and ".join(latex_escape(a) for a in p.authors) if p.authors else ""
-    fields = [("title", latex_escape(p.title)), ("author", authors or "Unknown")]
+    fields = [("title", bibtex_title(p.title)), ("author", authors or "Unknown")]
     preprint = getattr(p, "venue_type", None) == "preprint"
     if (preprint or not p.venue) and not p.journal:
         entry_type = "misc"

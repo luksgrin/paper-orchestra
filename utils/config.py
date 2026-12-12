@@ -43,6 +43,7 @@ Schema::
     [literature]                  # optional; paper metadata sources, in order
     sources = ["arxiv", "openalex"]   # default: semantic_scholar first when
                                       # SEMANTIC_SCHOLAR_API_KEY is set
+    resolve_venues = true             # look up venues of remaining preprints
 
 A model of "" or "default" means "the backend's own default model" (only
 backends that have one accept it).
@@ -149,6 +150,8 @@ class OrchestraConfig:
     sandbox: Optional[str] = None
     # None: the default chain (depends on SEMANTIC_SCHOLAR_API_KEY).
     literature_sources: Optional[List[str]] = None
+    # Look up published venues of papers still cited as preprints.
+    resolve_venues: bool = True
     source: str = "defaults"  # path of the file, or "defaults"
 
     # -- resolution -----------------------------------------------------------
@@ -204,6 +207,7 @@ class OrchestraConfig:
             "diagram_renderer": self.diagram_renderer_name(),
             "sandbox": self.sandbox_level(),
             "literature_sources": self.literature_sources,
+            "resolve_venues": self.resolve_venues,
             "source": self.source,
         }
 
@@ -227,6 +231,7 @@ class OrchestraConfig:
             "diagram_renderer": self.diagram_renderer,
             "sandbox": self.sandbox,
             "literature_sources": self.literature_sources,
+            "resolve_venues": self.resolve_venues,
             "source": self.source,
         }
 
@@ -249,6 +254,7 @@ class OrchestraConfig:
             diagram_renderer=data.get("diagram_renderer"),
             sandbox=data.get("sandbox"),
             literature_sources=data.get("literature_sources"),
+            resolve_venues=data.get("resolve_venues", True),
             source=data.get("source", "defaults"),
         )
 
@@ -358,7 +364,10 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
     literature = data.get("literature", {})
     if not isinstance(literature, dict):
         raise ConfigError(f"{source}: [literature] must be a table.")
-    _check_keys(literature, {"sources"}, f"{source}: [literature]")
+    _check_keys(literature, {"sources", "resolve_venues"}, f"{source}: [literature]")
+    resolve_venues = literature.get("resolve_venues", True)
+    if not isinstance(resolve_venues, bool):
+        raise ConfigError(f"{source}: literature.resolve_venues must be true or false.")
     literature_sources = literature.get("sources")
     if literature_sources is not None:
         where = f"{source}: literature.sources"
@@ -387,6 +396,7 @@ def parse_config(data: dict, source: str = "<config>") -> OrchestraConfig:
         diagram_renderer=diagram_renderer,
         sandbox=sandbox,
         literature_sources=literature_sources,
+        resolve_venues=resolve_venues,
         source=source,
     )
 

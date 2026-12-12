@@ -1,0 +1,1921 @@
+{
+ "meta": {
+  "notice": "No API key, so this request shares one free daily budget ($0.10) with everyone on your network's IP address. Get a free key with its own $1/day at https://openalex.org/settings/api and add api_key=YOUR_KEY to your requests. An AI agent can get one for its user in one call: POST https://api.openalex.org/api-keys with {\"email\": \"<your user's email>\"}; we email them a link, and the key works once they click it. Docs for agents: https://help.openalex.org/llms.txt",
+  "count": 67222,
+  "db_response_time_ms": 400,
+  "page": 1,
+  "per_page": 10,
+  "groups_count": null,
+  "x_query": {
+   "oql": "get works with (Training data-efficient image transformers distillation through attention) in the title, abstract, or full text",
+   "x_new_oql": "get works with (Training data-efficient image transformers distillation through attention) in the title, abstract, or full text",
+   "oqo": {
+    "get_rows": "works",
+    "filter_rows": [
+     {
+      "column_id": "fulltext.search",
+      "value": "Training data-efficient image transformers distillation through attention",
+      "operator": "has"
+     }
+    ]
+   },
+   "url": "/works?filter=fulltext.search:Training data-efficient image transformers distillation through attention&per_page=10",
+   "order": "best matches first",
+   "order_default": true
+  },
+  "cost_usd": 0.001
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W3116489684",
+   "doi": "https://doi.org/10.48550/arxiv.2012.12877",
+   "display_name": "Training data-efficient image transformers & distillation through attention",
+   "publication_year": 2020,
+   "publication_date": "2020-12-23",
+   "cited_by_count": 6043,
+   "abstract_inverted_index": {
+    "Recently,": [
+     0
+    ],
+    "neural": [
+     1
+    ],
+    "networks": [
+     2
+    ],
+    "purely": [
+     3
+    ],
+    "based": [
+     4
+    ],
+    "on": [
+     5,
+     49,
+     55,
+     77,
+     95
+    ],
+    "attention": [
+     6
+    ],
+    "were": [
+     7
+    ],
+    "shown": [
+     8
+    ],
+    "to": [
+     9,
+     91,
+     128,
+     141,
+     147
+    ],
+    "address": [
+     10
+    ],
+    "image": [
+     11,
+     16
+    ],
+    "understanding": [
+     12
+    ],
+    "tasks": [
+     13
+    ],
+    "such": [
+     14
+    ],
+    "as": [
+     15,
+     122
+    ],
+    "classification.": [
+     17
+    ],
+    "However,": [
+     18
+    ],
+    "these": [
+     19
+    ],
+    "visual": [
+     20
+    ],
+    "transformers": [
+     21
+    ],
+    "are": [
+     22
+    ],
+    "pre-trained": [
+     23
+    ],
+    "with": [
+     24,
+     79,
+     132
+    ],
+    "hundreds": [
+     25
+    ],
+    "of": [
+     26,
+     28,
+     73,
+     113
+    ],
+    "millions": [
+     27
+    ],
+    "images": [
+     29
+    ],
+    "using": [
+     30,
+     119
+    ],
+    "an": [
+     31
+    ],
+    "expensive": [
+     32
+    ],
+    "infrastructure,": [
+     33
+    ],
+    "thereby": [
+     34
+    ],
+    "limiting": [
+     35
+    ],
+    "their": [
+     36
+    ],
+    "adoption.": [
+     37
+    ],
+    "In": [
+     38
+    ],
+    "this": [
+     39,
+     114
+    ],
+    "work,": [
+     40
+    ],
+    "we": [
+     41,
+     85,
+     138
+    ],
+    "produce": [
+     42
+    ],
+    "a": [
+     43,
+     56,
+     87,
+     96,
+     120,
+     123
+    ],
+    "competitive": [
+     44,
+     131
+    ],
+    "convolution-free": [
+     45
+    ],
+    "transformer": [
+     46,
+     67
+    ],
+    "by": [
+     47
+    ],
+    "training": [
+     48
+    ],
+    "Imagenet": [
+     50,
+     136
+    ],
+    "only.": [
+     51
+    ],
+    "We": [
+     52,
+     109,
+     150
+    ],
+    "train": [
+     53
+    ],
+    "them": [
+     54
+    ],
+    "single": [
+     57
+    ],
+    "computer": [
+     58
+    ],
+    "in": [
+     59
+    ],
+    "less": [
+     60
+    ],
+    "than": [
+     61
+    ],
+    "3": [
+     62
+    ],
+    "days.": [
+     63
+    ],
+    "Our": [
+     64
+    ],
+    "reference": [
+     65
+    ],
+    "vision": [
+     66
+    ],
+    "(86M": [
+     68
+    ],
+    "parameters)": [
+     69
+    ],
+    "achieves": [
+     70
+    ],
+    "top-1": [
+     71
+    ],
+    "accuracy": [
+     72
+    ],
+    "83.1%": [
+     74
+    ],
+    "(single-crop": [
+     75
+    ],
+    "evaluation)": [
+     76
+    ],
+    "ImageNet": [
+     78
+    ],
+    "no": [
+     80
+    ],
+    "external": [
+     81
+    ],
+    "data.": [
+     82
+    ],
+    "More": [
+     83
+    ],
+    "importantly,": [
+     84
+    ],
+    "introduce": [
+     86
+    ],
+    "teacher-student": [
+     88
+    ],
+    "strategy": [
+     89
+    ],
+    "specific": [
+     90
+    ],
+    "transformers.": [
+     92
+    ],
+    "It": [
+     93
+    ],
+    "relies": [
+     94
+    ],
+    "distillation": [
+     97
+    ],
+    "token": [
+     98
+    ],
+    "ensuring": [
+     99
+    ],
+    "that": [
+     100
+    ],
+    "the": [
+     101,
+     105,
+     111
+    ],
+    "student": [
+     102
+    ],
+    "learns": [
+     103
+    ],
+    "from": [
+     104
+    ],
+    "teacher": [
+     106
+    ],
+    "through": [
+     107
+    ],
+    "attention.": [
+     108
+    ],
+    "show": [
+     110
+    ],
+    "interest": [
+     112
+    ],
+    "token-based": [
+     115
+    ],
+    "distillation,": [
+     116
+    ],
+    "especially": [
+     117
+    ],
+    "when": [
+     118,
+     145
+    ],
+    "convnet": [
+     121
+    ],
+    "teacher.": [
+     124
+    ],
+    "This": [
+     125
+    ],
+    "leads": [
+     126
+    ],
+    "us": [
+     127
+    ],
+    "report": [
+     129
+    ],
+    "results": [
+     130
+    ],
+    "convnets": [
+     133
+    ],
+    "for": [
+     134
+    ],
+    "both": [
+     135
+    ],
+    "(where": [
+     137
+    ],
+    "obtain": [
+     139
+    ],
+    "up": [
+     140
+    ],
+    "85.2%": [
+     142
+    ],
+    "accuracy)": [
+     143
+    ],
+    "and": [
+     144,
+     154
+    ],
+    "transferring": [
+     146
+    ],
+    "other": [
+     148
+    ],
+    "tasks.": [
+     149
+    ],
+    "share": [
+     151
+    ],
+    "our": [
+     152
+    ],
+    "code": [
+     153
+    ],
+    "models.": [
+     155
+    ]
+   },
+   "primary_location": {
+    "id": "pmh:oai:arXiv.org:2012.12877",
+    "doi": "https://doi.org/10.48550/arxiv.2012.12877",
+    "is_oa": true,
+    "landing_page_url": "http://arxiv.org/abs/2012.12877",
+    "pdf_url": "https://arxiv.org/pdf/2012.12877",
+    "source": {
+     "id": "https://openalex.org/S4306400194",
+     "display_name": "arXiv",
+     "issn_l": "2331-8422",
+     "issn": [
+      "2331-8422"
+     ],
+     "is_oa": true,
+     "is_in_doaj": false,
+     "is_core": false,
+     "is_suspected_hijacked": false,
+     "listed_in": [],
+     "host_organization": "https://openalex.org/I4402554005",
+     "host_organization_name": "arXiv",
+     "host_organization_lineage": [
+      "https://openalex.org/I4402554005"
+     ],
+     "host_organization_lineage_names": [],
+     "type": "repository"
+    },
+    "license": null,
+    "license_id": null,
+    "version": "submittedVersion",
+    "is_accepted": false,
+    "is_published": false,
+    "raw_source_name": null,
+    "raw_type": "text"
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:arXiv.org:2012.12877",
+     "doi": "https://doi.org/10.48550/arxiv.2012.12877",
+     "is_oa": true,
+     "landing_page_url": "http://arxiv.org/abs/2012.12877",
+     "pdf_url": "https://arxiv.org/pdf/2012.12877",
+     "source": {
+      "id": "https://openalex.org/S4306400194",
+      "display_name": "arXiv",
+      "issn_l": "2331-8422",
+      "issn": [
+       "2331-8422"
+      ],
+      "is_oa": true,
+      "is_in_doaj": false,
+      "is_core": false,
+      "is_suspected_hijacked": false,
+      "listed_in": [],
+      "host_organization": "https://openalex.org/I4402554005",
+      "host_organization_name": "arXiv",
+      "host_organization_lineage": [
+       "https://openalex.org/I4402554005"
+      ],
+      "host_organization_lineage_names": [],
+      "type": "repository"
+     },
+     "license": null,
+     "license_id": null,
+     "version": "submittedVersion",
+     "is_accepted": false,
+     "is_published": false,
+     "raw_source_name": null,
+     "raw_type": "text"
+    }
+   ],
+   "type": "preprint",
+   "ids": {
+    "openalex": "https://openalex.org/W3116489684",
+    "doi": "https://doi.org/10.48550/arxiv.2012.12877",
+    "mag": "3116489684",
+    "arxiv": "https://arxiv.org/abs/2012.12877"
+   },
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A5032644449",
+      "display_name": "Hugo Touvron",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0003-1678-392X",
+      "observed_orcids": [
+       "https://orcid.org/0000-0003-1678-392X"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I39804081",
+       "display_name": "Sorbonne Université",
+       "ror": "https://ror.org/02en5vm52",
+       "country_code": "FR",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I39804081"
+       ]
+      },
+      {
+       "id": "https://openalex.org/I4210114444",
+       "display_name": "Meta (United States)",
+       "ror": "https://ror.org/01zbnvs85",
+       "country_code": "US",
+       "type": "company",
+       "lineage": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ],
+     "countries": [
+      "FR",
+      "US"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Touvron, Hugo",
+     "raw_affiliation_strings": [
+      "Facebook AI",
+      "Sorbonne University"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Facebook AI",
+       "institution_ids": [
+        "https://openalex.org/I4210114444"
+       ]
+      },
+      {
+       "raw_affiliation_string": "Sorbonne University",
+       "institution_ids": [
+        "https://openalex.org/I39804081"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5108118084",
+      "display_name": "Matthieu Cord",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0002-0627-5844",
+      "observed_orcids": [
+       "https://orcid.org/0000-0002-0627-5844"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I39804081",
+       "display_name": "Sorbonne Université",
+       "ror": "https://ror.org/02en5vm52",
+       "country_code": "FR",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I39804081"
+       ]
+      }
+     ],
+     "countries": [
+      "FR"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Cord, Matthieu",
+     "raw_affiliation_strings": [
+      "Sorbonne University"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Sorbonne University",
+       "institution_ids": [
+        "https://openalex.org/I39804081"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5053822883",
+      "display_name": "Matthijs Douze",
+      "type": null,
+      "orcid": "https://orcid.org/0009-0009-6754-7821",
+      "observed_orcids": [
+       "https://orcid.org/0009-0009-6754-7821"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I4210114444",
+       "display_name": "Meta (United States)",
+       "ror": "https://ror.org/01zbnvs85",
+       "country_code": "US",
+       "type": "company",
+       "lineage": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Douze, Matthijs",
+     "raw_affiliation_strings": [
+      "Facebook AI"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Facebook AI",
+       "institution_ids": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5032569443",
+      "display_name": "Francisco Massa",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0003-0697-6664",
+      "observed_orcids": [
+       "https://orcid.org/0000-0003-0697-6664"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I4210114444",
+       "display_name": "Meta (United States)",
+       "ror": "https://ror.org/01zbnvs85",
+       "country_code": "US",
+       "type": "company",
+       "lineage": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Massa, Francisco",
+     "raw_affiliation_strings": [
+      "Facebook AI"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Facebook AI",
+       "institution_ids": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5067991583",
+      "display_name": "Alexandre Sablayrolles",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I4210114444",
+       "display_name": "Meta (United States)",
+       "ror": "https://ror.org/01zbnvs85",
+       "country_code": "US",
+       "type": "company",
+       "lineage": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Sablayrolles, Alexandre",
+     "raw_affiliation_strings": [
+      "Facebook AI"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Facebook AI",
+       "institution_ids": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A5111802678",
+      "display_name": "Hervé Jeǵou",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I4210114444",
+       "display_name": "Meta (United States)",
+       "ror": "https://ror.org/01zbnvs85",
+       "country_code": "US",
+       "type": "company",
+       "lineage": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Jégou, Hervé",
+     "raw_affiliation_strings": [
+      "Facebook AI"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Facebook AI",
+       "institution_ids": [
+        "https://openalex.org/I4210114444"
+       ]
+      }
+     ]
+    }
+   ],
+   "biblio": {
+    "volume": null,
+    "issue": null,
+    "first_page": null,
+    "last_page": null
+   }
+  },
+  {
+   "id": "https://openalex.org/W4376983091",
+   "doi": null,
+   "display_name": "Training data-efficient image transformers & distillation through attention",
+   "publication_year": 2021,
+   "publication_date": "2021-07-19",
+   "cited_by_count": 3566,
+   "abstract_inverted_index": {
+    "Recently,": [
+     0
+    ],
+    "neural": [
+     1
+    ],
+    "networks": [
+     2
+    ],
+    "purely": [
+     3
+    ],
+    "based": [
+     4
+    ],
+    "on": [
+     5,
+     47,
+     71,
+     88,
+     121
+    ],
+    "attention": [
+     6
+    ],
+    "were": [
+     7
+    ],
+    "shown": [
+     8
+    ],
+    "to": [
+     9,
+     84,
+     127
+    ],
+    "address": [
+     10
+    ],
+    "image": [
+     11,
+     16
+    ],
+    "understanding": [
+     12
+    ],
+    "tasks": [
+     13
+    ],
+    "such": [
+     14
+    ],
+    "as": [
+     15
+    ],
+    "classification.": [
+     17
+    ],
+    "These": [
+     18
+    ],
+    "highperforming": [
+     19
+    ],
+    "vision": [
+     20,
+     61
+    ],
+    "transformers": [
+     21,
+     45,
+     109
+    ],
+    "are": [
+     22,
+     110
+    ],
+    "pre-trained": [
+     23
+    ],
+    "with": [
+     24,
+     73,
+     115
+    ],
+    "hundreds": [
+     25
+    ],
+    "of": [
+     26,
+     28,
+     68,
+     118
+    ],
+    "millions": [
+     27
+    ],
+    "images": [
+     29
+    ],
+    "using": [
+     30,
+     50
+    ],
+    "a": [
+     31,
+     51,
+     80,
+     89,
+     104
+    ],
+    "large": [
+     32
+    ],
+    "infrastructure,": [
+     33
+    ],
+    "thereby": [
+     34
+    ],
+    "limiting": [
+     35
+    ],
+    "their": [
+     36
+    ],
+    "adoption.": [
+     37
+    ],
+    "In": [
+     38
+    ],
+    "this": [
+     39
+    ],
+    "work,": [
+     40
+    ],
+    "we": [
+     41
+    ],
+    "produce": [
+     42
+    ],
+    "competitive": [
+     43,
+     111
+    ],
+    "convolutionfree": [
+     44
+    ],
+    "trained": [
+     46
+    ],
+    "ImageNet": [
+     48,
+     72
+    ],
+    "only": [
+     49
+    ],
+    "single": [
+     52
+    ],
+    "computer": [
+     53
+    ],
+    "in": [
+     54
+    ],
+    "less": [
+     55
+    ],
+    "than": [
+     56
+    ],
+    "3": [
+     57
+    ],
+    "days.": [
+     58
+    ],
+    "Our": [
+     59
+    ],
+    "reference": [
+     60
+    ],
+    "transformer": [
+     62
+    ],
+    "(86M": [
+     63
+    ],
+    "parameters)": [
+     64
+    ],
+    "achieves": [
+     65
+    ],
+    "top-1": [
+     66,
+     113
+    ],
+    "accuracy": [
+     67
+    ],
+    "83.1%": [
+     69
+    ],
+    "(single-crop)": [
+     70
+    ],
+    "no": [
+     74
+    ],
+    "external": [
+     75
+    ],
+    "data.": [
+     76
+    ],
+    "We": [
+     77,
+     130
+    ],
+    "also": [
+     78
+    ],
+    "introduce": [
+     79
+    ],
+    "teacher-student": [
+     81
+    ],
+    "strategy": [
+     82
+    ],
+    "specific": [
+     83
+    ],
+    "transformers.": [
+     85
+    ],
+    "It": [
+     86
+    ],
+    "relies": [
+     87
+    ],
+    "distillation": [
+     90
+    ],
+    "token": [
+     91
+    ],
+    "ensuring": [
+     92
+    ],
+    "that": [
+     93
+    ],
+    "the": [
+     94,
+     98,
+     116,
+     119
+    ],
+    "student": [
+     95
+    ],
+    "learns": [
+     96
+    ],
+    "from": [
+     97,
+     103
+    ],
+    "teacher": [
+     99
+    ],
+    "through": [
+     100
+    ],
+    "attention,": [
+     101
+    ],
+    "typically": [
+     102
+    ],
+    "convnet": [
+     105
+    ],
+    "teacher.": [
+     106
+    ],
+    "The": [
+     107
+    ],
+    "learned": [
+     108
+    ],
+    "(85.2%": [
+     112
+    ],
+    "acc.)": [
+     114
+    ],
+    "state": [
+     117
+    ],
+    "art": [
+     120
+    ],
+    "ImageNet,": [
+     122
+    ],
+    "and": [
+     123,
+     135
+    ],
+    "similarly": [
+     124
+    ],
+    "when": [
+     125
+    ],
+    "transferred": [
+     126
+    ],
+    "other": [
+     128
+    ],
+    "tasks.": [
+     129
+    ],
+    "will": [
+     131
+    ],
+    "share": [
+     132
+    ],
+    "our": [
+     133
+    ],
+    "code": [
+     134
+    ],
+    "models.": [
+     136
+    ]
+   },
+   "primary_location": {
+    "id": "pmh:oai:HAL:hal-03997937v1",
+    "doi": null,
+    "is_oa": false,
+    "landing_page_url": "https://hal.science/hal-03997937",
+    "pdf_url": null,
+    "source": {
+     "id": "https://openalex.org/S4306402512",
+     "display_name": "HAL",
+     "issn_l": null,
+     "issn": null,
+     "is_oa": false,
+     "is_in_doaj": false,
+     "is_core": false,
+     "is_suspected_hijacked": false,
+     "listed_in": [],
+     "host_organization": "https://openalex.org/I4405252976",
+     "host_organization_name": "Centre pour la Communication Scientifique Directe",
+     "host_organization_lineage": [
+      "https://openalex.org/I4405252976"
+     ],
+     "host_organization_lineage_names": [],
+     "type": "repository"
+    },
+    "license": null,
+    "license_id": null,
+    "version": "submittedVersion",
+    "is_accepted": false,
+    "is_published": false,
+    "raw_source_name": "ICML, Jul 2021, visio, France",
+    "raw_type": "info:eu-repo/semantics/conferenceObject"
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:HAL:hal-03997937v1",
+     "doi": null,
+     "is_oa": false,
+     "landing_page_url": "https://hal.science/hal-03997937",
+     "pdf_url": null,
+     "source": {
+      "id": "https://openalex.org/S4306402512",
+      "display_name": "HAL",
+      "issn_l": null,
+      "issn": null,
+      "is_oa": false,
+      "is_in_doaj": false,
+      "is_core": false,
+      "is_suspected_hijacked": false,
+      "listed_in": [],
+      "host_organization": "https://openalex.org/I4405252976",
+      "host_organization_name": "Centre pour la Communication Scientifique Directe",
+      "host_organization_lineage": [
+       "https://openalex.org/I4405252976"
+      ],
+      "host_organization_lineage_names": [],
+      "type": "repository"
+     },
+     "license": null,
+     "license_id": null,
+     "version": "submittedVersion",
+     "is_accepted": false,
+     "is_published": false,
+     "raw_source_name": "ICML, Jul 2021, visio, France",
+     "raw_type": "info:eu-repo/semantics/conferenceObject"
+    }
+   ],
+   "type": "conference-paper",
+   "ids": {
+    "openalex": "https://openalex.org/W4376983091"
+   },
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": null,
+      "display_name": "Hugo, Touvron",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Hugo, Touvron",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5108118084",
+      "display_name": "Matthieu Cord",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0002-0627-5844",
+      "observed_orcids": [
+       "https://orcid.org/0000-0002-0627-5844"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Cord, Matthieu",
+     "raw_affiliation_strings": [
+      "Machine Learning and Information Access"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Machine Learning and Information Access",
+       "institution_ids": []
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5053822883",
+      "display_name": "Matthijs Douze",
+      "type": null,
+      "orcid": "https://orcid.org/0009-0009-6754-7821",
+      "observed_orcids": [
+       "https://orcid.org/0009-0009-6754-7821"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Matthijs, Douze",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5088298158",
+      "display_name": "Massa Francisco",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Francisco, Massa",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": null,
+      "display_name": "Alexandre, Sablayrolles",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Alexandre, Sablayrolles",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A5111802678",
+      "display_name": "Hervé Jeǵou",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Herve, Jegou",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    }
+   ],
+   "biblio": {
+    "volume": null,
+    "issue": null,
+    "first_page": null,
+    "last_page": null
+   }
+  },
+  {
+   "id": "https://openalex.org/W7238717036",
+   "doi": null,
+   "display_name": "Training data-efficient image transformers & distillation through attention",
+   "publication_year": 2021,
+   "publication_date": "2021-07-01",
+   "cited_by_count": 309,
+   "abstract_inverted_index": {
+    "Recently,": [
+     0
+    ],
+    "neural": [
+     1
+    ],
+    "networks": [
+     2
+    ],
+    "purely": [
+     3
+    ],
+    "based": [
+     4
+    ],
+    "on": [
+     5,
+     47,
+     71,
+     88,
+     121
+    ],
+    "attention": [
+     6
+    ],
+    "were": [
+     7
+    ],
+    "shown": [
+     8
+    ],
+    "to": [
+     9,
+     84,
+     127
+    ],
+    "address": [
+     10
+    ],
+    "image": [
+     11,
+     16
+    ],
+    "understanding": [
+     12
+    ],
+    "tasks": [
+     13
+    ],
+    "such": [
+     14
+    ],
+    "as": [
+     15
+    ],
+    "classification.": [
+     17
+    ],
+    "These": [
+     18
+    ],
+    "high-performing": [
+     19
+    ],
+    "vision": [
+     20,
+     61
+    ],
+    "transformers": [
+     21,
+     45,
+     109
+    ],
+    "are": [
+     22,
+     110
+    ],
+    "pre-trained": [
+     23
+    ],
+    "with": [
+     24,
+     73,
+     115
+    ],
+    "hundreds": [
+     25
+    ],
+    "of": [
+     26,
+     28,
+     68,
+     118
+    ],
+    "millions": [
+     27
+    ],
+    "images": [
+     29
+    ],
+    "using": [
+     30,
+     50
+    ],
+    "a": [
+     31,
+     51,
+     80,
+     89,
+     104
+    ],
+    "large": [
+     32
+    ],
+    "infrastructure,": [
+     33
+    ],
+    "thereby": [
+     34
+    ],
+    "limiting": [
+     35
+    ],
+    "their": [
+     36
+    ],
+    "adoption.": [
+     37
+    ],
+    "In": [
+     38
+    ],
+    "this": [
+     39
+    ],
+    "work,": [
+     40
+    ],
+    "we": [
+     41
+    ],
+    "produce": [
+     42
+    ],
+    "competitive": [
+     43,
+     111
+    ],
+    "convolution-free": [
+     44
+    ],
+    "trained": [
+     46
+    ],
+    "ImageNet": [
+     48,
+     72
+    ],
+    "only": [
+     49
+    ],
+    "single": [
+     52
+    ],
+    "computer": [
+     53
+    ],
+    "in": [
+     54
+    ],
+    "less": [
+     55
+    ],
+    "than": [
+     56
+    ],
+    "3": [
+     57
+    ],
+    "days.": [
+     58
+    ],
+    "Our": [
+     59
+    ],
+    "reference": [
+     60
+    ],
+    "transformer": [
+     62
+    ],
+    "(86M": [
+     63
+    ],
+    "parameters)": [
+     64
+    ],
+    "achieves": [
+     65
+    ],
+    "top-1": [
+     66,
+     113
+    ],
+    "accuracy": [
+     67
+    ],
+    "83.1%": [
+     69
+    ],
+    "(single-crop)": [
+     70
+    ],
+    "no": [
+     74
+    ],
+    "external": [
+     75
+    ],
+    "data.": [
+     76
+    ],
+    "We": [
+     77,
+     130
+    ],
+    "also": [
+     78
+    ],
+    "introduce": [
+     79
+    ],
+    "teacher-student": [
+     81
+    ],
+    "strategy": [
+     82
+    ],
+    "specific": [
+     83
+    ],
+    "transformers.": [
+     85
+    ],
+    "It": [
+     86
+    ],
+    "relies": [
+     87
+    ],
+    "distillation": [
+     90
+    ],
+    "token": [
+     91
+    ],
+    "ensuring": [
+     92
+    ],
+    "that": [
+     93
+    ],
+    "the": [
+     94,
+     98,
+     116,
+     119
+    ],
+    "student": [
+     95
+    ],
+    "learns": [
+     96
+    ],
+    "from": [
+     97,
+     103
+    ],
+    "teacher": [
+     99
+    ],
+    "through": [
+     100
+    ],
+    "attention,": [
+     101
+    ],
+    "typically": [
+     102
+    ],
+    "convnet": [
+     105
+    ],
+    "teacher.": [
+     106
+    ],
+    "The": [
+     107
+    ],
+    "learned": [
+     108
+    ],
+    "(85.2%": [
+     112
+    ],
+    "acc.)": [
+     114
+    ],
+    "state": [
+     117
+    ],
+    "art": [
+     120
+    ],
+    "ImageNet,": [
+     122
+    ],
+    "and": [
+     123,
+     135
+    ],
+    "similarly": [
+     124
+    ],
+    "when": [
+     125
+    ],
+    "transferred": [
+     126
+    ],
+    "other": [
+     128
+    ],
+    "tasks.": [
+     129
+    ],
+    "will": [
+     131
+    ],
+    "share": [
+     132
+    ],
+    "our": [
+     133
+    ],
+    "code": [
+     134
+    ],
+    "models.": [
+     136
+    ]
+   },
+   "primary_location": {
+    "id": "pmh:oai:proceedings.mlr.press:v139/touvron21a",
+    "doi": null,
+    "is_oa": true,
+    "landing_page_url": "https://proceedings.mlr.press/v139/touvron21a.html",
+    "pdf_url": "https://proceedings.mlr.press/v139/touvron21a/touvron21a.pdf",
+    "source": {
+     "id": "https://openalex.org/S4306419644",
+     "display_name": "International Conference on Machine Learning",
+     "issn_l": null,
+     "issn": null,
+     "is_oa": true,
+     "is_in_doaj": false,
+     "is_core": false,
+     "is_suspected_hijacked": false,
+     "listed_in": [],
+     "host_organization": null,
+     "host_organization_name": null,
+     "host_organization_lineage": [],
+     "host_organization_lineage_names": [],
+     "type": "conference"
+    },
+    "license": null,
+    "license_id": null,
+    "version": "publishedVersion",
+    "is_accepted": true,
+    "is_published": true,
+    "raw_source_name": "Proceedings of the 38th International Conference on Machine Learning",
+    "raw_type": "info:eu-repo/semantics/conferenceObject"
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:proceedings.mlr.press:v139/touvron21a",
+     "doi": null,
+     "is_oa": true,
+     "landing_page_url": "https://proceedings.mlr.press/v139/touvron21a.html",
+     "pdf_url": "https://proceedings.mlr.press/v139/touvron21a/touvron21a.pdf",
+     "source": {
+      "id": "https://openalex.org/S4306419644",
+      "display_name": "International Conference on Machine Learning",
+      "issn_l": null,
+      "issn": null,
+      "is_oa": true,
+      "is_in_doaj": false,
+      "is_core": false,
+      "is_suspected_hijacked": false,
+      "listed_in": [],
+      "host_organization": null,
+      "host_organization_name": null,
+      "host_organization_lineage": [],
+      "host_organization_lineage_names": [],
+      "type": "conference"
+     },
+     "license": null,
+     "license_id": null,
+     "version": "publishedVersion",
+     "is_accepted": true,
+     "is_published": true,
+     "raw_source_name": "Proceedings of the 38th International Conference on Machine Learning",
+     "raw_type": "info:eu-repo/semantics/conferenceObject"
+    }
+   ],
+   "type": "conference-paper",
+   "ids": {
+    "openalex": "https://openalex.org/W7238717036"
+   },
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A5032644449",
+      "display_name": "Hugo Touvron",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0003-1678-392X",
+      "observed_orcids": [
+       "https://orcid.org/0000-0003-1678-392X"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Hugo Touvron",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5108118084",
+      "display_name": "Matthieu Cord",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0002-0627-5844",
+      "observed_orcids": [
+       "https://orcid.org/0000-0002-0627-5844"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Matthieu Cord",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5053822883",
+      "display_name": "Matthijs Douze",
+      "type": null,
+      "orcid": "https://orcid.org/0009-0009-6754-7821",
+      "observed_orcids": [
+       "https://orcid.org/0009-0009-6754-7821"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Matthijs Douze",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5032569443",
+      "display_name": "Francisco Massa",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0003-0697-6664",
+      "observed_orcids": [
+       "https://orcid.org/0000-0003-0697-6664"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Francisco Massa",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5067991583",
+      "display_name": "Alexandre Sablayrolles",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Alexandre Sablayrolles",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A5163379977",
+      "display_name": "Herve Jegou",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [],
+     "countries": [],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Herve Jegou",
+     "raw_affiliation_strings": [],
+     "raw_orcid": null,
+     "affiliations": []
+    }
+   ],
+   "biblio": {
+    "volume": null,
+    "issue": null,
+    "first_page": null,
+    "last_page": null
+   }
+  }
+ ],
+ "group_by": []
+}

@@ -161,6 +161,7 @@ class PaperConfig:
     diagram_renderer: Optional[str] = None
     # Paper metadata sources in order; None: the default chain.
     literature_sources: Optional[List[str]] = None
+    resolve_venues: Optional[bool] = None  # None: as configured (default on)
 
 
 def resolve_models(config: "PaperConfig", llm_config: OrchestraConfig) -> "PaperConfig":
@@ -195,6 +196,11 @@ def resolve_models(config: "PaperConfig", llm_config: OrchestraConfig) -> "Paper
         reference_dir=config.reference_dir or llm_config.reference_dir,
         diagram_renderer=config.diagram_renderer or llm_config.diagram_renderer_name(),
         literature_sources=config.literature_sources or llm_config.literature_sources,
+        resolve_venues=(
+            config.resolve_venues
+            if config.resolve_venues is not None
+            else llm_config.resolve_venues
+        ),
     )
 
 
@@ -317,6 +323,7 @@ class PaperPipeline:
                     "literature_sources": literature_sources.resolve_order(
                         c.literature_sources
                     ),
+                    "resolve_venues": c.resolve_venues is not False,
                 },
                 path_inputs=[
                     "outline",
@@ -462,6 +469,7 @@ class PaperPipeline:
             max_workers=3,
             discovery_model_name=c.fast_model_name,
             literature_sources=c.literature_sources,
+            resolve_venues=c.resolve_venues is not False,
         ).run(outline_path=self.outline_v0, cutoff_date=c.research_cutoff)
         shutil.copy(osp.join(self.lit_dir, "outline_v1.json"), self.outline_path)
         print("[DEBUG] Finished run_literature_agent")

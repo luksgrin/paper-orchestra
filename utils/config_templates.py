@@ -154,4 +154,7 @@ judge = {_value(s["judge"])}
 # and "openalex" (both keyless). Unset: Semantic Scholar first when the key
 # is set, then arXiv, then OpenAlex.
 # sources = ["arxiv", "openalex"]
+# Papers still cited as arXiv preprints after the free lookups get a title
+# search for a published version (Crossref, then one OpenAlex search each).
+# resolve_venues = true
 """

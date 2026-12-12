@@ -52,7 +52,11 @@ VENUES: List[Tuple[str, str, List[str], List[str]]] = [
     (
         "European Conference on Computer Vision (ECCV)",
         "conference",
-        [r"^european conference on computer vision$", r"^eccv$"],
+        [
+            r"^european conference on computer vision$",
+            r"^eccv$",
+            r"^computer vision\W+eccv\b",  # Springer's "Computer Vision – ECCV 2022"
+        ],
         ["ECCV"],
     ),
     (
@@ -132,6 +136,16 @@ VENUES: List[Tuple[str, str, List[str], List[str]]] = [
             r"^naacl",
         ],
         ["NAACL"],
+    ),
+    (
+        "Conference of the European Chapter of the Association for "
+        "Computational Linguistics (EACL)",
+        "conference",
+        [
+            r"european chapter of the association for computational linguistics",
+            r"^eacl$",
+        ],
+        ["EACL"],
     ),
     (
         "Transactions of the Association for Computational Linguistics",

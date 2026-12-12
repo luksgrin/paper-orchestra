@@ -64,6 +64,10 @@ def _isolate(monkeypatch):
         raise RuntimeError("network access is disabled in tests")
 
     monkeypatch.setattr(scholar_utils.requests, "get", _no_network)
+    # The venue lookup by title finds nothing unless a test says otherwise
+    # (test_venue_resolution.py exercises the real functions).
+    for name in literature_sources.VENUE_LOOKUPS:
+        monkeypatch.setitem(literature_sources.VENUE_LOOKUPS, name, lambda title: [])
     monkeypatch.setattr(gemini_backend, "_sleep", sleeps.append)
     monkeypatch.setattr(gemini_backend, "_genai_client", None)
     monkeypatch.setattr(openai_backend, "_openai_client", None)
