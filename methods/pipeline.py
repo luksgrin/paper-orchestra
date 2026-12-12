@@ -92,6 +92,7 @@ from methods.run_state import (  # noqa: F401  (re-exported for callers)
 from utils import llm
 from utils.config import IMAGE_OPT_IN_HINT, OrchestraConfig, active_config
 from utils.os_sandbox import SandboxUnavailableError, resolve_isolation
+from utils.figure_geometry import probe_page_geometry
 from utils.plot_sandbox import reset_used_isolation, tikz_preflight, used_isolation
 
 MAX_STAGE_ATTEMPTS = 3
@@ -346,6 +347,8 @@ class PaperPipeline:
                     inputs=lambda: {
                         "outline": self.outline_v0,
                         "raw_materials": self.materials_dir,
+                        # Figures are sized for the template's text width.
+                        "template": self.template_tex,
                         "model": c.plotting_model_name,
                         "backend": self._backend(c.plotting_model_name),
                         "image_model": (
@@ -362,7 +365,7 @@ class PaperPipeline:
                         # [plotting] sandbox is deliberately not here: the
                         # isolation level does not change the rendered bytes.
                     },
-                    path_inputs=["outline", "raw_materials"],
+                    path_inputs=["outline", "raw_materials", "template"],
                     outputs=self.plotting_outputs,
                     run=self.run_plotting,
                     record=lambda: {"figure_code_isolation": used_isolation()},
@@ -478,12 +481,23 @@ class PaperPipeline:
         c = self.config
         print("[DEBUG] Starting run_plotting_agent")
         reset_used_isolation()
+        geometry = probe_page_geometry(c.latex_template_dir)
+        print(
+            f"Figures sized for a {geometry.textwidth_cm:.1f} cm text width"
+            + (
+                f" and {geometry.columnwidth_cm:.1f} cm columns"
+                if geometry.two_column
+                else ""
+            )
+            + ("" if geometry.probed else " (default; the template was not measured)")
+        )
         PlottingAgent(
             model_name=c.plotting_model_name,
             image_model_name=c.image_model_name,
             max_critic_rounds=c.plotting_max_critic_rounds,
             reference_dir=c.reference_dir,
             diagram_renderer=c.diagram_renderer,
+            page_geometry=geometry,
         ).run(
             outline_json_path=self.outline_v0,
             raw_materials_dir=self.materials_dir,
@@ -527,6 +541,12 @@ class PaperPipeline:
                             {
                                 "name": osp.basename(dst_plot),
                                 "caption": plot_obj.get("caption", ""),
+                                # Drawn at this printed width: include it at
+                                # its natural size (no width= scaling).
+                                # placement "full" = text width (figure* in
+                                # two-column templates), "column" = column.
+                                "width_cm": plot_obj.get("printed_width_cm"),
+                                "placement": plot_obj.get("placement"),
                             }
                         )
             with open(osp.join(self.figures_dir, "info.json"), "w") as f:

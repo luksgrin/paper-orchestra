@@ -138,8 +138,10 @@ def classify(req) -> str:
 
     plot_labels[get_renderer("matplotlib").system_prompt] = "diagram_code"
     plot_labels[get_renderer("tikz").system_prompt] = "tikz_code"
-    if first in plot_labels:
-        return plot_labels[first]
+    # Figure prompts send their role prompt as the system text.
+    for key in (first, system):
+        if key in plot_labels:
+            return plot_labels[key]
     if "Please provide the final caption" in first:
         return "caption"
     raise AssertionError(f"unclassified request: {first[:100]!r}")

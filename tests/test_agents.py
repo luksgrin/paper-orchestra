@@ -377,7 +377,8 @@ def test_plotting_agent(fake, tmp_path, monkeypatch):
     png_b64 = base64.b64encode(open(FIGURE_PNG, "rb").read()).decode()
 
     def respond(req, model):
-        first = _first_text(req)
+        # Figure prompts send their role prompt as the system text.
+        first = req.system or _first_text(req)
         if first == pb.PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT:
             return "```python\nimport matplotlib.pyplot as plt\nplt.plot([1, 2], [3, 4])\n```"
         if first in (
@@ -398,7 +399,7 @@ def test_plotting_agent(fake, tmp_path, monkeypatch):
                 '```json\n{"critic_suggestions": "No changes needed.", '
                 '"revised_description": "No changes needed."}\n```'
             )
-        if "Please provide the final caption" in first:
+        if "Please provide the final caption" in _first_text(req):
             return "Caption: A fine figure."
         raise AssertionError(f"unexpected request: {first[:80]}")
 
@@ -454,11 +455,12 @@ def test_plotting_agent(fake, tmp_path, monkeypatch):
     plot_critic = [
         c.request
         for c in text_calls
-        if _first_text(c.request) == pb.PLOT_CRITIC_AGENT_SYSTEM_PROMPT
+        if c.request.system == pb.PLOT_CRITIC_AGENT_SYSTEM_PROMPT
     ][0]
-    assert [p.kind for p in plot_critic.parts] == ["text", "text", "image", "text"]
-    assert plot_critic.parts[2].mime_type == "image/jpeg"
-    assert plot_critic.parts[2].data[:2] == b"\xff\xd8"  # the rendered JPEG
+    assert [p.kind for p in plot_critic.parts] == ["text", "image", "text"]
+    assert plot_critic.parts[1].mime_type == "image/jpeg"
+    assert plot_critic.parts[1].data[:2] == b"\xff\xd8"  # the rendered JPEG
+    assert "Measurements at print size" in plot_critic.parts[2].text
 
     captions = [
         c.request
