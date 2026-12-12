@@ -37,7 +37,7 @@ def write_single_paper(
     plotting_model_name: str = None,
     image_model_name: str = None,
     research_cutoff: str = "2024-11",
-    plotting_max_critic_rounds: int = 3,
+    plotting_max_critic_rounds: int = 2,
 ):
     """Writes one paper (with the plotting agent) into ``base_dir``.
 
@@ -245,7 +245,7 @@ def run_batch_writeup(
     writer_model_name: str = None,
     plotting_model_name: str = None,
     image_model_name: str = None,
-    plotting_max_critic_rounds: int = 3,
+    plotting_max_critic_rounds: int = 2,
     research_cutoff: str = "2024-11",
     n_papers=-1,
     max_workers=4,

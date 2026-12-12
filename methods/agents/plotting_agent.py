@@ -19,6 +19,7 @@ import concurrent.futures
 
 from utils.common_utils import load_md_file
 from utils.config import active_config, model_for
+from utils.figure_geometry import PageGeometry, figure_size
 from utils.paper_banana_utils import (
     retrieve_few_shot_examples,
     predict_figure_content,
@@ -34,11 +35,16 @@ def process_single_figure(
     raw_materials_dir,
     model_name=None,
     image_model_name=None,
-    max_critic_rounds=3,
+    max_critic_rounds=2,
     reference_dir=None,
     diagram_renderer=None,
+    page_geometry=None,
 ):
     """Plans, renders, critiques and captions one figure.
+
+    ``page_geometry``: the paper's text and column widths
+    (``utils.figure_geometry``); the figure is designed for and measured at
+    its printed size there.
 
     ``model_name`` None means the configured "plotting" role.
     ``image_model_name`` None means the configured [image] model, False
@@ -63,6 +69,11 @@ def process_single_figure(
 
     # A diagram without an image model is drawn from code.
     code_rendered = task_name == "diagram" and image_model_name is False
+    # Printed size (from the template) that code-drawn figures are designed
+    # for and measured at; an image model's raster output is not measured.
+    page_geometry = page_geometry or PageGeometry()
+    print_size = figure_size(page_geometry, task_name, aspect_ratio)
+    measurable = task_name == "plot" or code_rendered
     if code_rendered:
         print(
             f"[{fig_plan.get('figure_id', 'Unknown')}] Diagram drawn from code "
@@ -115,6 +126,7 @@ def process_single_figure(
         model_name=model_name,
         reference_dir=reference_dir,
         code_rendered=code_rendered,
+        print_size=print_size if measurable else None,
     )
 
     # 3. Stylist Refinement
@@ -127,49 +139,83 @@ def process_single_figure(
         model_name=model_name,
         reference_dir=reference_dir,
         code_rendered=code_rendered,
+        print_size=print_size if measurable else None,
     )
 
     # 4. Initial Generation
-    print(
-        f"[{fig_plan.get('figure_id', 'Unknown')}] Generating initial visual with aspect ratio {aspect_ratio}..."
-    )
-    render = render_figure(
-        task_name=task_name,
-        figure_description=styled_figure_desc,
-        model_name=model_name,
-        image_model_name=image_model_name,
-        aspect_ratio=aspect_ratio,
-        diagram_renderer=diagram_renderer,
-    )
-    render_failures = 0 if render.ok else 1
     fig_id = fig_plan.get("figure_id", "Unknown")
+    print(
+        f"[{fig_id}] Generating initial visual: {print_size.width_cm:.1f} x "
+        f"{print_size.height_cm:.1f} cm at print size..."
+    )
+    render_failures = 0
+    render_attempts = 0
+    legibility_fixes = 0
 
-    # ``good``: the last successful rendering and the description it was
-    # drawn from. It is what the critic judges, what the caption describes
-    # and what goes into the paper; a later rendering that fails never
-    # replaces it. ``last``: the latest attempt, whose code and error are
-    # sent back to the model when it failed.
-    good = render if render.ok else None
-    good_description = styled_figure_desc if render.ok else None
+    def render(description, previous=None):
+        nonlocal render_failures, render_attempts
+        render_attempts += 1
+        result = render_figure(
+            task_name=task_name,
+            figure_description=description,
+            model_name=model_name,
+            image_model_name=image_model_name,
+            aspect_ratio=aspect_ratio,
+            diagram_renderer=diagram_renderer,
+            previous=previous,
+            print_size=print_size if measurable else None,
+            geometry=page_geometry,
+        )
+        render_failures += 0 if result.ok else 1
+        return result
+
+    def render_and_fix(description, previous=None):
+        """A rendering, plus one fix attempt when it failed or has measured
+        defects (too-small text): the model gets its code and the problem.
+        The better of the two is returned. At most two code calls."""
+        nonlocal legibility_fixes
+        result = render(description, previous)
+        if result.problem and result.source:
+            legibility_fixes += 0 if result.error else 1
+            print(f"[{fig_id}] Fixing: {result.problem[:200]}")
+            fixed = render(description, result)
+            result = best(result, fixed)
+        return result
+
+    # ``good``: the best rendering so far and the description it was drawn
+    # from. It is what the critic judges, what the caption describes and
+    # what goes into the paper. A revision replaces it only if it is not
+    # worse: a failed rendering, or one that is no longer legible at print
+    # size when the previous one was, is discarded.
+    first = render_and_fix(styled_figure_desc)
+    good = first if first.ok else None
+    good_description = styled_figure_desc if first.ok else None
     current_description = styled_figure_desc
-    last = render
+    last = first  # the latest attempt (reported to the critic if discarded)
 
     # 5. Critic Iteration
     critic_history = []
     for round_idx in range(max_critic_rounds):
         print(f"[{fig_id}] Running critic round {round_idx + 1}/{max_critic_rounds}...")
         try:
+            note = None
+            if last is not good and last.problem:
+                note = (
+                    last.error
+                    if last.error
+                    else "The revision rendered but was discarded: "
+                    + " ".join(last.defects)
+                )
             revised_desc, suggestions = critique_and_revise_figure(
                 task_name=task_name,
                 raw_content=raw_content,
                 description=visual_intent,
-                # With a good image, judge it against the description it was
-                # drawn from; a failed revision is reported as a note.
                 figure_desc=good_description if good else current_description,
                 base64_image=good.image_b64 if good else None,
                 round_idx=round_idx,
                 model_name=model_name,
-                render_error=None if last.ok else last.error,
+                render_error=note,
+                measurements=measurements_text(good, print_size) if good else None,
             )
 
             critic_history.append(
@@ -190,54 +236,18 @@ def process_single_figure(
                 f"[{fig_id}] Critic round {round_idx + 1}: Changes needed. Re-generating based on suggestions..."
             )
             current_description = revised_desc
-            last = render_figure(
-                task_name=task_name,
-                figure_description=current_description,
-                model_name=model_name,
-                image_model_name=image_model_name,
-                aspect_ratio=aspect_ratio,
-                diagram_renderer=diagram_renderer,
-                previous=last,
-            )
-            if last.ok:
-                good, good_description = last, current_description
+            last = render_and_fix(current_description, previous=None)
+            if good is None or tier(last) >= tier(good):
+                if last.ok:
+                    good, good_description = last, current_description
             else:
-                render_failures += 1
+                print(
+                    f"[{fig_id}] Keeping the previous version: the revision "
+                    + ("failed to render." if not last.ok else "is less legible.")
+                )
         except Exception as e:
             print(f"[ERROR in {fig_id} Critic Round {round_idx + 1}]: {e}")
             break
-
-    # One repair attempt when the latest rendering failed (after the last
-    # critic round, or with no critic rounds): the model gets the failed code
-    # and its error once more. At most one extra code call per figure. Not
-    # when the critic accepted the last good version as it is.
-    accepted = bool(critic_history) and (
-        critic_history[-1]["suggestions"].strip() == "No changes needed."
-    )
-    if not last.ok and last.source and last.error and not (accepted and good):
-        print(f"[{fig_id}] The latest rendering failed; asking for one repair...")
-        try:
-            repaired = render_figure(
-                task_name=task_name,
-                figure_description=current_description,
-                model_name=model_name,
-                image_model_name=image_model_name,
-                aspect_ratio=aspect_ratio,
-                diagram_renderer=diagram_renderer,
-                previous=last,
-            )
-        except Exception as e:
-            print(f"[ERROR in {fig_id} repair]: {e}")
-            repaired = None
-        if repaired is not None and repaired.ok:
-            good, good_description = repaired, current_description
-        elif repaired is not None:
-            render_failures += 1
-    if good is not None and good is not last and not last.ok:
-        print(
-            f"[{fig_id}] Keeping the last version that rendered; the later "
-            "revision could not be rendered."
-        )
 
     if good is None:
         # Nothing ever rendered: no caption call; the figure is dropped by
@@ -281,11 +291,44 @@ def process_single_figure(
             else ("image_model" if task_name == "diagram" else "matplotlib")
         ),
         "render_failures": render_failures,
+        "render_attempts": render_attempts,
+        "legibility_fixes": legibility_fixes,
+        "printed_width_cm": print_size.width_cm if measurable else None,
+        "placement": print_size.placement,
+        "min_font_pt": (
+            good.metrics.min_font_pt if good is not None and good.metrics else None
+        ),
         "base64_img": good.image_b64 if good else None,
         # Not written to plotting_results.json (see PlottingAgent.run).
         "pdf_bytes": good.pdf_bytes if good else None,
         "source_code": good.source if good else None,
     }
+
+
+def tier(result):
+    """Rank of a rendering: failed < rendered with defects < clean."""
+    if result is None or not result.ok:
+        return 0
+    return 1 if result.defects else 2
+
+
+def best(a, b):
+    """The better of two renderings (``b`` on a tie: it is the newer)."""
+    key_a = (tier(a), getattr(a.metrics, "min_font_pt", None) or 0)
+    key_b = (tier(b), getattr(b.metrics, "min_font_pt", None) or 0)
+    return a if key_a > key_b else b
+
+
+def measurements_text(result, print_size) -> str:
+    m = result.metrics
+    if m is None:
+        return f"target {print_size.width_cm:.1f} x {print_size.height_cm:.1f} cm"
+    smallest = "no text found" if m.min_font_pt is None else f"{m.min_font_pt:.1f} pt"
+    return (
+        f"printed {m.printed_width_cm:.1f} x {m.printed_height_cm:.1f} cm "
+        f"(target {print_size.width_cm:.1f} x {print_size.height_cm:.1f} cm); "
+        f"smallest text {smallest} (minimum {print_size.min_font_pt:.0f} pt)."
+    )
 
 
 def resolve_image_model(image_model_name):
@@ -302,10 +345,13 @@ class PlottingAgent:
         self,
         model_name: str = None,
         image_model_name=None,
-        max_critic_rounds: int = 3,
+        max_critic_rounds: int = 2,
         reference_dir: str = None,
         diagram_renderer: str = None,
+        page_geometry: PageGeometry = None,
     ):
+        # page_geometry: the paper's text/column widths that figures are
+        # sized for (None: a single-column default, 13.97 cm).
         # None: the configured "plotting" role, [image] model and diagram
         # renderer; image_model_name=False turns image generation off (and
         # diagrams are then drawn from code).
@@ -316,6 +362,7 @@ class PlottingAgent:
         self.diagram_renderer = (
             diagram_renderer or active_config().diagram_renderer_name()
         )
+        self.page_geometry = page_geometry or PageGeometry()
 
     def run(
         self,
@@ -340,6 +387,7 @@ class PlottingAgent:
                     self.max_critic_rounds,
                     self.reference_dir,
                     self.diagram_renderer,
+                    self.page_geometry,
                 ): (idx, plan)
                 for idx, plan in enumerate(plotting_plan)
             }

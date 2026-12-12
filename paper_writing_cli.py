@@ -383,8 +383,9 @@ def main():
     parser.add_argument(
         "--plotting_max_critic_rounds",
         type=int,
-        default=3,
-        help="Maximum rounds of self-correction in the plotting agent.",
+        default=2,
+        help="Maximum critic rounds per figure in the plotting agent (the "
+        "critic stops earlier when it finds no material defect).",
     )
 
     parser.add_argument(

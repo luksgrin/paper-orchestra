@@ -70,7 +70,7 @@ import sys
 import tempfile
 import time
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from utils import os_sandbox
@@ -129,6 +129,13 @@ import matplotlib.pyplot as plt
 plt.close("all")
 plt.rcdefaults()
 plt.show = lambda *a, **k: None
+# The figure is saved after the code runs: code that saves and closes its
+# own figure would otherwise leave nothing to save.
+import matplotlib.figure as _mfig
+_save_plt, _save_fig, _close = plt.savefig, _mfig.Figure.savefig, plt.close
+plt.savefig = lambda *a, **k: None
+_mfig.Figure.savefig = lambda self, *a, **k: None
+plt.close = lambda *a, **k: None
 try:
     runpy.run_path("figure_code.py", run_name="__main__")
 except SystemExit:
@@ -136,6 +143,7 @@ except SystemExit:
 except BaseException:
     traceback.print_exc()
     sys.exit(1)
+plt.savefig, _mfig.Figure.savefig, plt.close = _save_plt, _save_fig, _close
 if not plt.get_fignums():
     print("The code ran but created no matplotlib figure.", file=sys.stderr)
     sys.exit(3)
@@ -168,10 +176,23 @@ class RenderResult:
     source: Optional[str] = None  # the code that was run
     seconds: float = 0.0
     isolation: str = "process"  # "sandbox-exec", "bwrap" or "process"
+    # Measured at print size after rendering (utils.figure_metrics); a
+    # rendering with defects is usable but should be fixed.
+    defects: List[str] = field(default_factory=list)
+    metrics: Optional[object] = None
 
     @property
     def ok(self) -> bool:
         return self.image_b64 is not None
+
+    @property
+    def problem(self) -> Optional[str]:
+        """What to tell the model: the error, or the measured defects."""
+        if self.error:
+            return self.error
+        if self.defects:
+            return "The code rendered, but: " + " ".join(self.defects)
+        return None
 
 
 def _tail(text: str, limit: int = OUTPUT_TAIL_CHARS) -> str:

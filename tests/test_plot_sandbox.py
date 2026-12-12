@@ -276,10 +276,19 @@ def test_unknown_renderer():
 
 
 def test_renderer_prompts_include_previous_failure():
+    from utils.figure_geometry import PageGeometry, figure_size
+
     renderer = get_renderer("tikz")
-    prompt = renderer.code_prompt("two boxes", "4:3", "bad code", "! Undefined")
-    assert "4:3" in prompt and "bad code" in prompt and "! Undefined" in prompt
-    assert "bad code" not in renderer.code_prompt("two boxes", "4:3", "bad code", None)
+    geometry = PageGeometry()
+    size = figure_size(geometry, "diagram", "4:3")
+    prompt = renderer.code_prompt(
+        "two boxes", size, geometry, "bad code", "! Undefined"
+    )
+    assert "13.0 cm" in prompt or "14.0 cm" in prompt
+    assert "bad code" in prompt and "! Undefined" in prompt
+    assert "bad code" not in renderer.code_prompt(
+        "two boxes", size, geometry, "bad code", None
+    )
 
 
 class FixesAfterFeedback(Script):
@@ -349,10 +358,10 @@ def test_plot_code_error_is_fed_back(env):
     )
     result = _run_one("plot", script)
     assert result["base64_img"] and result["render_failures"] == 1
-    critic_text = _all_text(script.critic_requests[0])
-    assert "NameError" in critic_text and "undefined_name" in critic_text
+    # The failed code and its error go straight back for one fix, before
+    # the critic sees the (fixed) figure.
     retry = _all_text(script.code_requests[1])
-    assert "The previous code for this plot failed" in retry
+    assert "The previous code for this plot has a problem" in retry
     assert "undefined_name" in retry and "NameError" in retry
 
 
@@ -366,9 +375,9 @@ def test_tikz_compile_error_is_fed_back(env):
     result = _run_one("diagram", script, renderer="tikz")
     assert result["renderer"] == "tikz" and result["render_failures"] == 1
     assert result["pdf_bytes"].startswith(b"%PDF-")
-    assert "Undefined control sequence" in _all_text(script.critic_requests[0])
     retry = _all_text(script.code_requests[1])
-    assert "The previous code for this diagram failed" in retry
+    assert "The previous code for this diagram has a problem" in retry
+    assert "Undefined control sequence" in retry
     assert "\\undefinedmacro" in retry
 
 
@@ -395,7 +404,7 @@ def test_code_rendered_diagram_uses_the_code_prompts(env):
         image_model_name=False,
         max_critic_rounds=1,
     )
-    firsts = [r.parts[0].text for r in backend_requests]
+    firsts = [r.system for r in backend_requests]
     assert pb.DIAGRAM_CODE_PLANNER_AGENT_SYSTEM_PROMPT in firsts
     assert pb.DIAGRAM_CODE_STYLIST_AGENT_SYSTEM_PROMPT in firsts
     assert pb.DIAGRAM_PLANNER_AGENT_SYSTEM_PROMPT not in firsts

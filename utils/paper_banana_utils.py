@@ -20,7 +20,9 @@ from typing import Dict, Any, List, Optional, Tuple
 
 from utils import llm
 from utils.config import active_config, model_for
-from utils.diagram_renderers import get_renderer
+from utils.diagram_renderers import OUTPUT_CONTRACT, get_renderer
+from utils.figure_geometry import FigureSize, PageGeometry
+from utils.figure_metrics import legibility_defects, measure_pdf
 from utils.llm import LLMRequest, Part, identity_parse
 from utils.plot_sandbox import RenderResult, extract_code, run_matplotlib
 
@@ -153,6 +155,7 @@ To help you understand the task better, I may also provide several example figur
 ** IMPORTANT: **
 The diagram must be built only from elements code can draw: rectangles and rounded boxes, circles, simple polygons, straight or elbowed arrows, brackets, dashed group outlines, short text labels and simple math. No icons, pictures, 3D effects, textures or gradients.
 Describe the layout precisely: the rows or columns, which element sits left of, right of, above or below which, how elements are grouped, and every arrow with its source, target and label. Give the exact text of every label (keep labels short), a colour for each kind of element as a HEX code, and line styles. Use a white background. Do not include a figure title.
+Design for the printed size and label budget given with the input: keep only the elements that carry the method, and choose a layout that fits that size with every label at the stated minimum text size or larger.
 """
 
 PLOT_PLANNER_AGENT_SYSTEM_PROMPT = """
@@ -240,93 +243,51 @@ Output ONLY the final polished Detailed Description. Do not include any conversa
 
 # --- VISUALIZER ---
 DIAGRAM_VISUALIZER_AGENT_SYSTEM_PROMPT = """You are an expert scientific diagram illustrator. Generate high-quality scientific diagrams based on user requests."""
-PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT = """You are an expert statistical plot illustrator. Write code to generate high-quality statistical plots based on user requests."""
+PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT = """You are an expert statistical plot illustrator. Write code to generate high-quality statistical plots based on user requests. Return exactly one fenced code block and nothing else."""
 
 # --- CRITIC ---
-DIAGRAM_CRITIC_AGENT_SYSTEM_PROMPT = """
+_CRITIC_TEMPLATE = """
 ## ROLE
-You are a Lead Visual Designer for top-tier AI conferences (e.g., NeurIPS 2025).
+You review a {kind} for a research paper before it is printed. You report material defects only, and you say so when there are none.
 
-## TASK
-Your task is to conduct a sanity check and provide a critique of the target diagram based on its content and presentation. You must ensure its alignment with the provided 'Methodology Section', 'Figure Caption'.
+## INPUT
+- The rendered {kind} (an image), or a notice that it could not be rendered.
+- Measurements taken from the rendered file at print size: printed width and height, and the smallest text size together with the minimum allowed.
+- The detailed description the {kind} was drawn from, the {source}, and the {intent}.
 
-You are also provided with the 'Detailed Description' corresponding to the current diagram. If you identify areas for improvement in the diagram, you must list your specific critique and provide a revised version of the 'Detailed Description' that incorporates these corrections.
+## CRITERIA
+Check each criterion. A defect must be visible in the image or in the measurements.
+1. Fidelity: {fidelity}
+2. Legibility at print size: text smaller than the stated minimum, or text too dense to read at the printed size.
+3. Overlaps: text overlapping other text, lines, markers or the legend, or elements colliding.
+4. Labels: a missing, wrong or misspelled label, legend entry or unit, or a title or caption drawn inside the figure.
 
-## CRITIQUE & REVISION RULES
+Not defects: stylistic preferences (colours, fonts, line styles, layout choices) that hurt none of the criteria; wording that is already correct; detail you would add. Simplification is acceptable when nothing essential is lost.
 
-1. Content
-    -   **Fidelity & Alignment:** Ensure the diagram accurately reflects the method described in the "Methodology Section" and aligns with the "Figure Caption." Reasonable simplifications are allowed, but no critical components should be omitted or misrepresented. Also, the diagram should not contain any hallucinated content. Consistent with the provided methodology section & figure caption is always the most important thing.
-    -   **Text QA:** Check for typographical errors, nonsensical text, or unclear labels within the diagram. Suggest specific corrections.
-    -   **Validation of Examples:** Verify the accuracy of illustrative examples. If the diagram includes specific examples to aid understanding (e.g., molecular formulas, attention maps, mathematical expressions), ensure they are factually correct and logically consistent. If an example is incorrect, provide the correct version.
-    -   **Caption Exclusion:** Ensure the figure caption text (e.g., "Figure 1: Overview...") is **not** included within the image visual itself. The caption should remain separate.
-
-2. Presentation
-    -   **Clarity & Readability:** Evaluate the overall visual clarity. If the flow is confusing or the layout is cluttered, suggest structural improvements.
-    -   **Legend Management:** Be aware that the description&diagram may include a text-based legend explaining color coding. Since this is typically redundant, please excise such descriptions if found.
-
-** IMPORTANT: **
-Your Description should primarily be modifications based on the original description, rather than rewriting from scratch. If the original description has obvious problems in certain parts that require re-description, your description should be as detailed as possible. Semantically, clearly describe each element and their connections. Formally, include various details such as background, colors, line thickness, icon styles, etc. Remember: vague or unclear specifications will only make the generated figure worse, not better.
-
-## INPUT DATA
--   **Target Diagram**: [The generated figure]
--   **Detailed Description**: [The detailed description of the figure]
--   **Methodology Section**: [Contextual content from the methodology section]
--   **Figure Caption**: [Target figure caption]
+## DECISION
+If no criterion has a material defect, the {kind} is done: set both "critic_suggestions" and "revised_description" to exactly "No changes needed.".
+Otherwise, list each defect with the criterion it violates and the concrete fix, and give the full revised detailed description with those fixes applied and everything else unchanged. If the {kind} could not be rendered, simplify the parts of the description that the error points to.
 
 ## OUTPUT
-Provide your response strictly in the following JSON format.
-
+Exactly one fenced json code block and nothing else:
 ```json
-{
-    "critic_suggestions": "Insert your detailed critique and specific suggestions for improvement here. If the diagram is perfect, write 'No changes needed.'",
-    "revised_description": "Insert the fully revised detailed description here, incorporating all your suggestions. If no changes are needed, write 'No changes needed.'",
-}
+{{"critic_suggestions": "...", "revised_description": "..."}}
 ```
 """
 
-PLOT_CRITIC_AGENT_SYSTEM_PROMPT = """
-## ROLE
-You are a Lead Visual Designer for top-tier AI conferences (e.g., NeurIPS 2025).
+DIAGRAM_CRITIC_AGENT_SYSTEM_PROMPT = _CRITIC_TEMPLATE.format(
+    kind="diagram",
+    source="methodology section",
+    intent="figure caption",
+    fidelity="an element, label or connection contradicts the methodology section or the description, or something essential from them is missing or invented.",
+)
 
-## TASK
-Your task is to conduct a sanity check and provide a critique of the target plot based on its content and presentation. You must ensure its alignment with the provided 'Raw Data' and 'Visual Intent'.
-
-You are also provided with the 'Detailed Description' corresponding to the current plot. If you identify areas for improvement in the plot, you must list your specific critique and provide a revised version of the 'Detailed Description' that incorporates these corrections.
-
-## CRITIQUE & REVISION RULES
-
-1. Content
-    -   **Data Fidelity & Alignment:** Ensure the plot accurately represents all data points from the "Raw Data" and aligns with the "Visual Intent." All quantitative values must be correct. No data should be hallucinated, omitted, or misrepresented.
-    -   **Text QA:** Check for typographical errors, nonsensical text, or unclear labels within the plot (axis labels, legend entries, annotations). Suggest specific corrections.
-    -   **Validation of Values:** Verify the accuracy of all numerical values, axis scales, and data points. If any values are incorrect or inconsistent with the raw data, provide the correct values.
-    -   **Caption Exclusion:** Ensure the figure caption text (e.g., "Figure 1: Performance comparison...") is **not** included within the image visual itself. The caption should remain separate.
-
-2. Presentation
-    -   **Clarity & Readability:** Evaluate the overall visual clarity. If the plot is confusing, cluttered, or hard to interpret, suggest structural improvements (e.g., better axis labeling, clearer legend, appropriate plot type).
-    -   **Overlap & Layout:** Check for any overlapping elements that reduce readability, such as text labels being obscured by heavy hatching, grid lines, or other chart elements (e.g., pie chart labels inside dark slices). If overlaps exist, suggest adjusting element positions (e.g., moving labels outside the chart, using leader lines, or adjusting transparency).
-    -   **Legend Management:** Be aware that the description&plot may include a text-based legend explaining symbols or colors. Since this is typically redundant in well-designed plots, please excise such descriptions if found.
-
-3. Handling Generation Failures
-    -   **Invalid Plot:** If the target plot is missing or replaced by a system notice (e.g., "[SYSTEM NOTICE]"), it means the previous description generated invalid code.
-    -   **Action:** You must carefully analyze the "Detailed Description" for potential logical errors, complex syntax, or missing data references.
-    -   **Revision:** Provide a simplified and robust version of the description to ensure it can be correctly rendered. Do not just repeat the same description.
-
-## INPUT DATA
--   **Target Plot**: [The generated plot]
--   **Detailed Description**: [The detailed description of the plot]
--   **Raw Data**: [The raw data to be visualized]
--   **Visual Intent**: [Visual intent of the desired plot]
-
-## OUTPUT
-Provide your response strictly in the following JSON format.
-
-```json
-{
-    "critic_suggestions": "Insert your detailed critique and specific suggestions for improvement here. If the plot is perfect, write 'No changes needed.'",
-    "revised_description": "Insert the fully revised detailed description here, incorporating all your suggestions. If no changes are needed, write 'No changes needed.'",
-}
-```
-"""
+PLOT_CRITIC_AGENT_SYSTEM_PROMPT = _CRITIC_TEMPLATE.format(
+    kind="plot",
+    source="raw data",
+    intent="visual intent",
+    fidelity="a plotted value, axis, scale or label does not match the raw data or the description, or data the intent asks for is missing or invented.",
+)
 
 
 # ==========================================
@@ -412,7 +373,8 @@ def retrieve_few_shot_examples(
     # System prompt sent as the leading user part, as before.
     response_dict = llm.generate(
         LLMRequest(
-            parts=[Part.text_part(system_prompt), Part.text_part(user_prompt)],
+            parts=[Part.text_part(user_prompt)],
+            system=system_prompt,
             parser=identity_parse,
         ),
         model=model_name,
@@ -495,9 +457,12 @@ def predict_figure_content(
     model_name: str = None,
     reference_dir: str = None,
     code_rendered: bool = False,
+    print_size: Optional[FigureSize] = None,
 ) -> str:
     """
     Predicts the detailed figure description using LLM and few-shot examples.
+    ``print_size``: the printed size, minimum text size and label budget the
+    description must design for.
     ``code_rendered``: the diagram will be drawn from code, not by an image
     model, so the description has to be drawable.
     """
@@ -516,7 +481,7 @@ def predict_figure_content(
         visual_intent_label = "Diagram Caption"
 
     user_prompt = ""
-    parts = [Part.text_part(system_prompt)]
+    parts = []
 
     for idx, item in enumerate(examples):
         user_prompt += f"Example {idx + 1}:\n"
@@ -544,6 +509,8 @@ def predict_figure_content(
     user_prompt += (
         f"{content_label}: {raw_content}\n{visual_intent_label}: {description}\n"
     )
+    if print_size is not None:
+        user_prompt += f"{print_size.spec()}\n"
     user_prompt += "Detailed description of the target figure to be generated"
     if task_name == "diagram":
         user_prompt += " (do not include figure titles)"
@@ -552,7 +519,8 @@ def predict_figure_content(
     parts.append(Part.text_part(user_prompt))
 
     response_dict = llm.generate(
-        LLMRequest(parts=parts, parser=identity_parse), model=model_name
+        LLMRequest(parts=parts, system=system_prompt, parser=identity_parse),
+        model=model_name,
     )
     return response_dict["parsed_response"].strip()
 
@@ -565,6 +533,7 @@ def style_figure_content(
     model_name: str = None,
     reference_dir: str = None,
     code_rendered: bool = False,
+    print_size: Optional[FigureSize] = None,
 ) -> str:
     """
     Refines the basic figure description into a professionally styled description.
@@ -594,11 +563,18 @@ def style_figure_content(
         f"Detailed Description: {figure_desc}\nStyle Guidelines: {style_guide}\n"
     )
     user_prompt += f"{context_labels[0]}: {raw_content}\n"
-    user_prompt += f"{context_labels[1]}: {description}\nYour Output:"
+    user_prompt += f"{context_labels[1]}: {description}\n"
+    if print_size is not None:
+        user_prompt += (
+            f"{print_size.spec()} Adjust the description so the figure meets "
+            "these limits.\n"
+        )
+    user_prompt += "Your Output:"
 
     response_dict = llm.generate(
         LLMRequest(
-            parts=[Part.text_part(system_prompt), Part.text_part(user_prompt)],
+            parts=[Part.text_part(user_prompt)],
+            system=system_prompt,
             parser=identity_parse,
         ),
         model=model_name,
@@ -615,12 +591,14 @@ def critique_and_revise_figure(
     round_idx: int,
     model_name: str = None,
     render_error: Optional[str] = None,
+    measurements: Optional[str] = None,
 ) -> Tuple[str, str]:
     """
     Critiques the generated figure and provides revised descriptions.
     ``render_error``: why the latest rendering failed. Without an image it
     is shown in place of the image; with one (the last version that
     rendered) it is added as a note that a later revision failed.
+    ``measurements``: printed size and smallest text, measured from the file.
     """
     model_name = _plotting_model(model_name)
     if task_name == "plot":
@@ -632,10 +610,7 @@ def critique_and_revise_figure(
         critique_target = "Target Diagram for Critique:"
         context_labels = ["Methodology Section", "Figure Caption"]
 
-    parts = [
-        Part.text_part(system_prompt),
-        Part.text_part(critique_target),
-    ]
+    parts = [Part.text_part(critique_target)]
 
     if base64_image and len(base64_image) > 100:
         parts.append(
@@ -659,11 +634,15 @@ def critique_and_revise_figure(
             )
         parts.append(Part.text_part(notice))
 
-    user_prompt = f"\nDetailed Description: {figure_desc}\n{context_labels[0]}: {raw_content}\n{context_labels[1]}: {description}\nYour Output:"
+    user_prompt = ""
+    if measurements:
+        user_prompt += f"\nMeasurements at print size: {measurements}\n"
+    user_prompt += f"\nDetailed Description: {figure_desc}\n{context_labels[0]}: {raw_content}\n{context_labels[1]}: {description}\nYour Output:"
     parts.append(Part.text_part(user_prompt))
 
     response_dict = llm.generate(
-        LLMRequest(parts=parts, parser=identity_parse), model=model_name
+        LLMRequest(parts=parts, system=system_prompt, parser=identity_parse),
+        model=model_name,
     )
 
     cleaned_response = (
@@ -688,15 +667,65 @@ def critique_and_revise_figure(
     return revised_description, critic_suggestions
 
 
-def _plot_code_prompt(figure_description, previous: Optional[RenderResult]):
-    prompt = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Do not draw a figure title: the caption is set separately in the paper (axis labels, legends and short panel labels such as '(a) ...' stay). Place value labels, annotations and the legend so that they do not overlap each other or the data.\n Only provide the code without any explanations. Code:"
-    if previous is not None and previous.error and previous.source:
-        prompt += (
-            "\n\nThe previous code for this plot failed. Fix the problem and "
-            "return the complete corrected code.\nPrevious code:\n```python\n"
-            f"{previous.source}\n```\nError:\n{previous.error[-2000:]}\n"
+def _fix_block(previous: Optional[RenderResult], what: str) -> str:
+    """The previous code and what was wrong with it (error or measured
+    defects), or "" when there is nothing to fix."""
+    if previous is None or not previous.source or not previous.problem:
+        return ""
+    return (
+        f"\nThe previous code for this {what} has a problem. Fix it and return "
+        "the complete corrected code.\nPrevious code:\n```\n"
+        f"{previous.source}\n```\nProblem:\n{previous.problem[-2000:]}\n"
+    )
+
+
+def _plot_code_prompt(
+    figure_description,
+    previous: Optional[RenderResult],
+    print_size: Optional[FigureSize] = None,
+):
+    size = print_size or FigureSize(10.5, 6.5, "column")
+    return (
+        "Write a self-contained Python script that draws the statistical plot "
+        "described below with matplotlib.\n\n"
+        "Requirements:\n"
+        f"- Create the figure at its printed size in inches: "
+        f"plt.figure(figsize=({size.width_in:.2f}, {size.height_in:.2f})) or "
+        f"plt.subplots(..., figsize=({size.width_in:.2f}, {size.height_in:.2f})). "
+        "It is printed without scaling.\n"
+        f"- Set every font size explicitly, at least {size.min_font_pt:.0f} pt "
+        "(8 to 9 pt for tick labels, axis labels, legend and annotations), "
+        "e.g. plt.rcParams['font.size'] = 9.\n"
+        "- No figure title: the caption is set in the paper. Axis labels, "
+        "legends and short panel labels such as '(a) ...' stay.\n"
+        "- Place value labels, annotations and the legend so that they do not "
+        "overlap each other or the data.\n"
+        "- Use only matplotlib and numpy; do not read or write files and do not "
+        "call plt.show() or plt.savefig().\n\n"
+        f"{size.spec()}\n\n"
+        f"Detailed description of the plot:\n{figure_description}\n"
+        f"{_fix_block(previous, 'plot')}"
+        f"\n{OUTPUT_CONTRACT}"
+    )
+
+
+def _check_print_size(result: RenderResult, print_size: Optional[FigureSize]):
+    """Measures a rendered PDF at print size and records legibility defects."""
+    if print_size is None or not result.ok or not result.pdf_bytes:
+        return result
+    try:
+        metrics = measure_pdf(result.pdf_bytes, max_width_cm=print_size.width_cm)
+    except Exception as e:  # an unreadable PDF is not a figure defect
+        print(f"Warning: could not measure the figure: {e}")
+        return result
+    result.metrics = metrics
+    result.defects = legibility_defects(metrics, print_size.min_font_pt)
+    if metrics.printed_height_cm > print_size.height_cm * 1.3:
+        result.defects.append(
+            f"The figure prints {metrics.printed_height_cm:.1f} cm tall; the "
+            f"target height is {print_size.height_cm:.1f} cm."
         )
-    return prompt
+    return result
 
 
 def render_figure(
@@ -707,6 +736,8 @@ def render_figure(
     aspect_ratio: str = "16:9",
     diagram_renderer: str = None,
     previous: Optional[RenderResult] = None,
+    print_size: Optional[FigureSize] = None,
+    geometry: Optional[PageGeometry] = None,
 ) -> RenderResult:
     """Renders a figure from its description.
 
@@ -715,22 +746,29 @@ def render_figure(
     the model writes code for ``diagram_renderer`` ("matplotlib" or "tikz",
     default from [plotting] diagram_renderer), drawn in the sandbox.
     ``image_model_name``: None = as configured, False = off. ``previous``:
-    the last rendering of this figure; when it failed, its code and error are
-    sent back so the model can fix them.
+    the last rendering of this figure; when it failed or had measured
+    defects, its code and the problem are sent back to be fixed.
+    ``print_size``: the printed size the code must draw at; the result is
+    measured at that size and too-small text is recorded in ``defects``.
     """
     model_name = _plotting_model(model_name)
+    geometry = geometry or PageGeometry()
     if task_name == "plot":
         response_dict = llm.generate(
             LLMRequest(
                 parts=[
-                    Part.text_part(PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT),
-                    Part.text_part(_plot_code_prompt(figure_description, previous)),
+                    Part.text_part(
+                        _plot_code_prompt(figure_description, previous, print_size)
+                    )
                 ],
+                system=PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT,
                 parser=identity_parse,
             ),
             model=model_name,
         )
-        return render_plot_code(response_dict["parsed_response"])
+        return _check_print_size(
+            render_plot_code(response_dict["parsed_response"]), print_size
+        )
 
     if image_model_name is None:
         spec = active_config().image_spec()
@@ -749,28 +787,32 @@ def render_figure(
         )
 
     renderer = get_renderer(diagram_renderer or active_config().diagram_renderer_name())
-    failed = previous is not None and previous.error and previous.source
+    size = print_size or FigureSize(
+        geometry.textwidth_cm, geometry.textwidth_cm / 1.8, "full"
+    )
+    fix = previous is not None and previous.source and previous.problem
     response_dict = llm.generate(
         LLMRequest(
             parts=[
-                Part.text_part(renderer.system_prompt),
                 Part.text_part(
                     renderer.code_prompt(
                         figure_description,
-                        aspect_ratio,
-                        previous_code=previous.source if failed else None,
-                        previous_error=previous.error if failed else None,
+                        size,
+                        geometry,
+                        previous_code=previous.source if fix else None,
+                        previous_problem=previous.problem if fix else None,
                     )
-                ),
+                )
             ],
+            system=renderer.system_prompt,
             parser=identity_parse,
         ),
         model=model_name,
     )
-    result = renderer.render(response_dict["parsed_response"])
+    result = renderer.render(response_dict["parsed_response"], size, geometry)
     if result.error:
         print(f"Diagram rendering ({renderer.name}) failed: {result.error[-500:]}")
-    return result
+    return _check_print_size(result, print_size or size)
 
 
 def generate_figure_visuals(

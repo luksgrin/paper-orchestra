@@ -196,6 +196,8 @@ Plots are drawn from matplotlib code the plotting model writes, without a title 
 
 Plots and code-drawn diagrams go into the paper as vector PDFs (`figures/<id>.pdf`, TrueType fonts embedded) with a JPEG preview, which the models look at, and their source code next to them. When the code fails, the error is shown to the plotting model, which then fixes it.
 
+Figures are designed for the size they are printed at: the text width (diagrams) or column width (plots; 75% of the text width in single-column templates) read from your template, with a minimum printed text size of 7 pt. After rendering, the smallest text in the PDF is measured at that size; if it is too small, that is reported back to the plotting model like an error. `figures/info.json` records each figure's `width_cm` and `placement`. The critic checks fidelity, legibility at print size, overlaps and labels and stops when none has a material defect (at most `--plotting_max_critic_rounds`, default 2).
+
 **Isolation of the generated code** (`[plotting] sandbox`):
 
 - Always (`utils/plot_sandbox.py`): a separate process in a fresh scratch directory, a time limit that kills the process and its children, an environment without your API keys or tokens, CPU and file-size limits, and only the checked output file copied back. LaTeX runs without shell escape and cannot read or write files above its directory.
