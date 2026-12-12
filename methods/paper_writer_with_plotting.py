@@ -38,7 +38,7 @@ def write_single_paper(
     image_model_name: str = None,
     research_cutoff: str = "2024-11",
     plotting_max_critic_rounds: int = 2,
-    max_reflections: int = 3,
+    max_reflections: int = 1,
     refinement_patience: int = None,
 ):
     """Writes one paper (with the plotting agent) into ``base_dir``.

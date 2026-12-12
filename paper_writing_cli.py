@@ -390,9 +390,10 @@ def main():
     parser.add_argument(
         "--max_reflections",
         type=int,
-        default=3,
+        default=1,
         help="Maximum content-refinement iterations (review, revise, re-review). "
-        "Default: 3.",
+        "Default: 1 (more iterations rarely changed the simulated review score; "
+        "see PLAN.md, phase 8).",
     )
     parser.add_argument(
         "--refinement_patience",

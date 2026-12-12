@@ -35,7 +35,7 @@ def write_single_paper(
     writer_model_name: str = None,
     reflection_model_name: str = None,
     research_cutoff: str = "2024-11",
-    max_reflections: int = 3,
+    max_reflections: int = 1,
     refinement_patience: int = None,
 ):
     """Writes one paper into ``base_dir``, using the figures provided in

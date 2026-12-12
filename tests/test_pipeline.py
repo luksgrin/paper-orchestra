@@ -360,8 +360,9 @@ def test_full_run_writes_manifest(tmp_path, env, fake_latex):
     ]
     assert os.path.exists(os.path.join(base, "time_breakdown.json"))
     # The review ensemble sends identical requests: all of them reached the
-    # model (no collapsing), 4 reviews x (3 + 1 meta) over the 3 iterations.
-    assert script.answered["review"] == 12 and script.answered["meta_review"] == 4
+    # model (no collapsing): 2 peer reviews (initial draft and the one
+    # default refinement iteration) x (3 + 1 meta).
+    assert script.answered["review"] == 6 and script.answered["meta_review"] == 2
 
     # Running again changes nothing and calls nothing.
     llm.unregister_backend("fake")
@@ -382,7 +383,7 @@ CRASH_POINTS = [
     (False, "lit_writer", 1),  # inside literature, after discovery
     (False, "section", 1),  # literature done
     (False, "review", 1),  # section writing done
-    (False, "refine", 2),  # inside refinement, one iteration done
+    (False, "review", 4),  # inside refinement: rewrite done, reviewing it
     (False, "format_review", 1),  # end of refinement
     (True, "plan", 1),  # plotting starts (literature runs alongside)
     (True, "critic", 2),  # inside plotting
@@ -778,11 +779,11 @@ def test_real_latex_resume_replays_refinement_from_cache(tmp_path, env, monkeypa
     first = Script(fail_on="refine", nth=2)
     _install(first)
     with pytest.raises(Crash):
-        _write(base, False)
+        _write(base, False, max_reflections=2)
 
     second = Script()
     _install(second)
-    assert _write(base, False)
+    assert _write(base, False, max_reflections=2)
     total = first.answered + second.answered
     # Same number of calls as one uninterrupted run would make with real
     # LaTeX: compare with a reference run using the real toolchain.
@@ -793,7 +794,7 @@ def test_real_latex_resume_replays_refinement_from_cache(tmp_path, env, monkeypa
     monkeypatch.delenv("_PAPER_ORCHESTRA_SET_SOURCE_DATE_EPOCH")
     ref_script = Script()
     _install(ref_script)
-    assert _write(str(ref_dir), False)
+    assert _write(str(ref_dir), False, max_reflections=2)
     assert total == ref_script.answered
     with open(os.path.join(base, "final_paper.pdf"), "rb") as f:
         assert f.read(5) == b"%PDF-"

@@ -157,7 +157,7 @@ class PaperConfig:
     # generation on with that model; False: off.
     image_model_name: Any = None
     plotting_max_critic_rounds: int = 2
-    max_reflections: int = 3
+    max_reflections: int = 1
     # Stop refining early (None: off; see ContentRefinementAgent).
     refinement_patience: Optional[int] = None
     fast_model_name: Optional[str] = None

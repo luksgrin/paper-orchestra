@@ -60,7 +60,7 @@ class ContentRefinementAgent:
         citation_map_path: str,
         guidelines_path: str,
         model_name: str = None,
-        max_reflections: int = 3,
+        max_reflections: int = 1,
         work_dir: str = "./paper_workspace",
         refinement_patience: int = None,
     ):

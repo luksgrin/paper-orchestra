@@ -118,6 +118,8 @@ python paper_writing_cli.py \
 *   `--reflection_model_name`: LLM for reflection agents.
 *   `--backend`: LLM backend for every model call (`gemini`, `openai`, or an agent CLI: `claude-code`, `opencode`, `codex`). By default it is chosen per model name: names containing `gpt`, `o1` or `o3` go to OpenAI, everything else to Gemini. Can also be set with the `PAPER_ORCHESTRA_BACKEND` environment variable.
 *   `--restart`: Start over in an existing `--output_dir`, discarding its recorded progress and cached model calls.
+*   `--max_reflections`: Content-refinement iterations (review, revise, re-review, keep or revert). Default: `1`; the original pipeline used 3.
+*   `--refinement_patience`: With more than one iteration, stop early after this many accepted iterations without an overall-score gain, or when the refiner reports nothing it can address. Default: off.
 *   `--restart-from <stage>`: Rerun from one stage on with fresh model calls, keeping the earlier stages. Stages, in order: `outline`, `literature`, `plotting`, `section_writing`, `refinement`, `compile`.
 
 ### Choosing models: `paper-orchestra.toml`
