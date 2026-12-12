@@ -35,6 +35,8 @@ def write_single_paper(
     writer_model_name: str = None,
     reflection_model_name: str = None,
     research_cutoff: str = "2024-11",
+    max_reflections: int = 3,
+    refinement_patience: int = None,
 ):
     """Writes one paper into ``base_dir``, using the figures provided in
     ``raw_materials/figures``.
@@ -56,6 +58,8 @@ def write_single_paper(
             reflection_model_name=reflection_model_name,
             research_cutoff=research_cutoff,
             use_plotting=False,
+            max_reflections=max_reflections,
+            refinement_patience=refinement_patience,
         )
     )
 

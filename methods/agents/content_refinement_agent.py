@@ -18,9 +18,22 @@ import json
 import shutil
 
 from utils.config import model_for
+from utils.latex_checks import (
+    apply_edits,
+    find_latex_problems,
+    numbered,
+    problem_lines,
+    read_log_errors,
+    template_macros_summary,
+)
 from utils.pdf_utils import compile_latex, load_paper, pdf_to_grid_images
 from utils import llm
-from utils.llm import LLMRequest, Part, parse_gemini_json_latex_response
+from utils.llm import (
+    LLMRequest,
+    Part,
+    parse_gemini_json_latex_response,
+    parse_gemini_json_results,
+)
 
 from autoraters.agent_review import (
     ReviewUnavailableError,
@@ -29,7 +42,13 @@ from autoraters.agent_review import (
 
 from methods.prompts.content_refinement_agent import (
     content_refinement_agent_system_prompt,
+    format_fix_system_prompt,
+    format_review_system_prompt,
+    latex_repair_system_prompt,
 )
+
+# Outcomes that count as "no gain" for refinement_patience.
+_NO_GAIN = ("ACCEPTED_NEUTRAL_IMPROVEMENT",)
 
 
 class ContentRefinementAgent:
@@ -41,13 +60,20 @@ class ContentRefinementAgent:
         model_name: str = None,
         max_reflections: int = 3,
         work_dir: str = "./paper_workspace",
+        refinement_patience: int = None,
     ):
         """
         Agent responsible for refining a paper by dynamically generating reviews
         and addressing feedback in a loop.
+
+        ``refinement_patience`` (None: off, the original behavior) stops the
+        loop early: after that many accepted iterations in a row whose
+        overall score did not increase, or when the refiner reports that no
+        review point could be addressed with the available material.
         """
         self.model_name = model_for("reflection", model_name)
         self.max_reflections = max_reflections
+        self.refinement_patience = refinement_patience
         self.system_prompt = content_refinement_agent_system_prompt
         self.work_dir = work_dir
 
@@ -128,49 +154,17 @@ class ContentRefinementAgent:
             guidelines = self._read_file(self.guidelines_path)
 
             prompt = (
-                """
-Analyze the provided page images of a research paper for formatting issues.
-You must strictly follow the provided formatting guidelines and examples. Do not create rules based on your own assumptions or general knowledge if they are not explicitly supported by the guidelines or contradicted by the examples.
-
-You must output the status for EVERY SINGLE figure and table found in the paper, and then list any other text content or layout issues.
-Pay attention to column margins and page edges. Only report issues if a figure or table clearly overflows into the gutter or margin. Do not flag figures or tables that are simply filling the column width fully.
-
-Formatting Guidelines:
-"""
+                "=== FORMATTING GUIDELINES ===\n"
                 + guidelines
-                + """
-
-Respond in JSON format with the following structure:
-```json
-{
-  "figure_and_tables": {
-    "Figure 1": {
-      "detected_issue": "The figure is too wide and spills into the right margin.",
-      "suggested_fix": "Use `[width=\\\\linewidth]` in `\\\\includegraphics` to scale the figure to the column width."
-    },
-    "Table 1": {
-      "detected_issue": "None",
-      "suggested_fix": "None"
-    },
-    # ...
-  },
-  "other_issues": [
-    {
-      "page": "Integer (page number starting from 1)",
-      "element": "String ('Section x, Paragraph y' or other specific location details)",
-      "detected_issue": "String describing the layout or text content issue",
-      "suggested_fix": "String suggesting the fix"
-    },
-    # ...
-  ]
-}
-```
-"""
+                + "\n\n=== TASK ===\nThe page images of the compiled paper are "
+                "attached after this message. Report the formatting problems as "
+                "specified."
             )
             response_dict = llm.generate(
                 LLMRequest(
                     parts=[Part.text_part(prompt)]
-                    + [Part.image(path) for path in image_paths]
+                    + [Part.image(path) for path in image_paths],
+                    system=format_review_system_prompt,
                 ),
                 model=self.model_name,
             )
@@ -182,6 +176,160 @@ Respond in JSON format with the following structure:
             print(f" >> [VLM] Error generating formatting review: {e}")
             traceback.print_exc()
             return {"Error": str(e)}
+
+    def _macros(self, tex: str) -> str:
+        try:
+            return template_macros_summary(tex, self.work_dir)
+        except Exception as e:  # never block refinement on the summary
+            print(f" >> Warning: could not summarize the template macros: {e}")
+            return "(not available)"
+
+    def _refinement_prompt(self, iteration, review, context_files) -> str:
+        previous_log_str = (
+            json.dumps(self.worklogs, indent=2) if self.worklogs else "None"
+        )
+        return f"""=== REFLECTION ITERATION ===
+{iteration}
+
+=== REVIEWER FEEDBACK (overall score {self.current_score}) ===
+{json.dumps(review, indent=2)}
+
+=== PREVIOUS ITERATION LOG ===
+{previous_log_str}
+
+=== CONFERENCE GUIDELINES ===
+{context_files["guidelines"]}
+
+=== EXPERIMENTAL LOG (ground truth) ===
+{context_files["experimental_log"]}
+
+=== CITATION MAP (allowed citation keys) ===
+{context_files["citations"]}
+
+=== TEMPLATE PACKAGES AND MACROS ===
+{self._macros(self.current_tex)}
+
+=== CURRENT LATEX SOURCE ===
+{self.current_tex}
+
+=== TASK ===
+The compiled PDF of the current source is attached. Revise the paper to address the reviewer feedback (current overall score: {self.current_score}), then return the worklog and the complete revised LaTeX in the required format."""
+
+    def _repair_latex(self, tex: str, problems: list, log_errors: str):
+        """One repair call: sends the problems back and applies the returned
+        find/replace edits. Returns the repaired source, or None."""
+        report = "\n".join(problems)
+        if log_errors:
+            report += ("\n" if report else "") + "pdflatex log:\n" + log_errors
+        excerpt = numbered(tex, problem_lines(report)) or "(no line numbers reported)"
+        prompt = f"""=== PROBLEMS ===
+{report}
+
+=== EXCERPTS (with line numbers) ===
+{excerpt}
+
+=== LATEX SOURCE ===
+{tex}
+
+=== TASK ===
+Return the edits that make this source compile, in the required format."""
+        print(" >> Asking for a LaTeX repair...")
+        try:
+            response = llm.generate(
+                LLMRequest(
+                    parts=[Part.text_part(prompt)],
+                    system=latex_repair_system_prompt,
+                    parser=parse_gemini_json_results,
+                ),
+                model=self.model_name,
+            )
+        except llm.RunStopError:
+            raise
+        except Exception as e:
+            print(f" >> LaTeX repair call failed: {e}")
+            return None
+        edits = (response["parsed_response"] or {}).get("edits")
+        if not isinstance(edits, list) or not edits:
+            print(" >> LaTeX repair returned no edits.")
+            return None
+        repaired, failures = apply_edits(tex, edits)
+        for failure in failures:
+            print(f" >> Repair edit skipped: {failure}")
+        if repaired == tex:
+            return None
+        return repaired
+
+    def _compile_checked(self, tex: str, name: str):
+        """Checks, compiles and (once) repairs ``tex`` as ``<name>.tex``.
+
+        Returns ``(tex, pdf_path, info)``: the source that compiled (possibly
+        repaired) and its PDF, or ``(tex, None, info)`` if it still fails.
+        ``info`` records what happened, for the worklog.
+        """
+        tex_path = os.path.join(self.work_dir, f"{name}.tex")
+        pdf_path = os.path.join(self.work_dir, f"{name}.pdf")
+        info = {"problems": [], "compile_errors": "", "repaired": False}
+
+        def build(source):
+            with open(tex_path, "w", encoding="utf-8") as f:
+                f.write(source)
+            compile_latex(self.work_dir, pdf_path, name)
+            return os.path.exists(pdf_path)
+
+        problems = find_latex_problems(tex)
+        info["problems"] = problems
+        if problems:
+            print(f" >> LaTeX check found {len(problems)} problem(s): {problems[:3]}")
+            log_errors = ""
+        else:
+            print(" >> Compiling new draft...")
+            if build(tex):
+                return tex, pdf_path, info
+            log_errors = read_log_errors(self.work_dir, name)
+            info["compile_errors"] = log_errors
+            print(" >> Compilation failed.")
+
+        repaired = self._repair_latex(tex, problems, log_errors)
+        if repaired is None:
+            return tex, None, info
+        info["repaired"] = True
+        remaining = find_latex_problems(repaired)
+        if remaining:
+            print(f" >> Still {len(remaining)} LaTeX problem(s) after the repair.")
+            info["problems_after_repair"] = remaining
+            return repaired, None, info
+        print(" >> Compiling the repaired draft...")
+        if build(repaired):
+            print(" >> The repaired draft compiled.")
+            return repaired, pdf_path, info
+        info["compile_errors_after_repair"] = read_log_errors(self.work_dir, name)
+        return repaired, None, info
+
+    def _patience_exhausted(self) -> bool:
+        if self.refinement_patience is None:
+            return False
+        outcomes = [
+            entry.get("outcome")
+            for entry in self.worklogs.values()
+            if str(entry.get("outcome", "")).startswith("ACCEPTED")
+        ]
+        recent = outcomes[-self.refinement_patience :]
+        return len(recent) >= self.refinement_patience and all(
+            o in _NO_GAIN for o in recent
+        )
+
+    @staticmethod
+    def _addressed_count(plan) -> int:
+        """How many review points the refiner reports as addressed; -1 if
+        its worklog has no review_points list."""
+        points = plan.get("review_points") if isinstance(plan, dict) else None
+        if not isinstance(points, list):
+            return -1
+        return sum(
+            1
+            for p in points
+            if isinstance(p, dict) and str(p.get("status", "")).lower() == "addressed"
+        )
 
     def _extract_scores(self, review: dict) -> dict:
         """Extracts numerical scores from the review dictionary for comparison."""
@@ -259,36 +407,9 @@ Respond in JSON format with the following structure:
             cur_filename = f"refined_paper_v{i + 1}"
             cur_pdf_path = os.path.join(self.work_dir, f"{cur_filename}.pdf")
 
-            previous_log_str = (
-                json.dumps(self.worklogs, indent=4) if self.worklogs else "None"
+            user_prompt_text = self._refinement_prompt(
+                i + 1, current_peer_review, context_files
             )
-
-            user_prompt_text = f"""
-REFLECTION ITERATION {i + 1}.
-
---- PREVIOUS ITERATION LOG ---
-{previous_log_str}
-
---- CURRENT REVIEWER FEEDBACK (Score: {self.current_score}) ---
-{json.dumps(current_peer_review, indent=2)}
-
---- CONFERENCE GUIDELINES ---
-{context_files["guidelines"]}
-
---- EXPERIMENTAL LOG (Data Truth) ---
-{context_files["experimental_log"]}
-
---- CITATION MAP (Reference Truth) ---
-{context_files["citations"]}
-
---- CURRENT LATEX SOURCE ---
-{self.current_tex}
-
-INSTRUCTION: 
-1. Your goal is to IMPROVE the reviewer score (Current: {self.current_score}).
-2. Address the 'Weaknesses' and 'Questions' in the Reviewer Feedback above.
-3. Output the JSON Worklog first, then the Full Revised LaTeX.
-"""
 
             valid_pdf_for_context = final_valid_pdf_path
 
@@ -313,18 +434,34 @@ INSTRUCTION:
                     print(" >> Error: No LaTeX generated.")
                     break
 
-                with open(
-                    os.path.join(self.work_dir, f"{cur_filename}.tex"),
-                    "w",
-                    encoding="utf-8",
-                ) as f:
-                    f.write(new_tex)
+                addressed = self._addressed_count(parsed["json"])
+                if self.refinement_patience is not None and addressed == 0:
+                    print(
+                        " >> STOP: the refiner reports no review point it could "
+                        "address with the available material."
+                    )
+                    self.worklogs[f"v{i + 1}"] = {
+                        "round": i + 1,
+                        "agent_plan": parsed["json"],
+                        "outcome": "STOPPED_NOTHING_ADDRESSABLE",
+                    }
+                    with open(worklog_save_path, "w", encoding="utf-8") as f:
+                        json.dump(self.worklogs, f, indent=4)
+                    break
 
-                print(" >> Compiling new draft...")
-                compile_latex(self.work_dir, cur_pdf_path, cur_filename)
-
-                if not os.path.exists(cur_pdf_path):
+                new_tex, compiled_pdf, check_info = self._compile_checked(
+                    new_tex, cur_filename
+                )
+                if compiled_pdf is None:
                     print(" >> Compilation Failed. Retrying with previous version...")
+                    self.worklogs[f"v{i + 1}"] = {
+                        "round": i + 1,
+                        "agent_plan": parsed["json"],
+                        "latex_check": check_info,
+                        "outcome": "REJECTED_COMPILE_FAILURE",
+                    }
+                    with open(worklog_save_path, "w", encoding="utf-8") as f:
+                        json.dump(self.worklogs, f, indent=4)
                     continue
 
                 print(f" >> New PDF saved to {cur_pdf_path}")
@@ -367,7 +504,10 @@ INSTRUCTION:
                     "total_gain": total_gain,
                     "total_drop": total_drop,
                     "outcome": "UNKNOWN",  # Will be updated below
+                    "review_points_addressed": addressed,
                 }
+                if check_info["problems"] or check_info["repaired"]:
+                    current_log_entry["latex_check"] = check_info
 
                 print(f" >> Score Analysis v{i + 1}:")
                 print(
@@ -440,6 +580,13 @@ INSTRUCTION:
                         # Save Log and Continue loop
                         with open(worklog_save_path, "w", encoding="utf-8") as f:
                             json.dump(self.worklogs, f, indent=4)
+
+                if self._patience_exhausted():
+                    print(
+                        f" >> STOP: no overall score gain in the last "
+                        f"{self.refinement_patience} accepted iteration(s)."
+                    )
+                    break
             except ReviewUnavailableError:
                 raise  # reaches the stage runner (see _get_peer_review)
             except Exception as e:
@@ -500,32 +647,28 @@ INSTRUCTION:
                 print(" >> No critical formatting issues found. Breaking loop.")
                 break
 
-            print(" >> [VLM] Found formatting issues. Calling Gemini to fix...")
+            print(" >> [VLM] Found formatting issues. Asking for a fix...")
 
-            prompt = f"""You are a LaTeX formatting expert. Your task is to fix the formatting issues identified in the feedback below.
-You must STRICTLY follow the provided formatting guidelines.
-CRITICAL: You are ONLY allowed to make formatting, layout, and spacing adjustments. You MUST NOT change any content, text, claims, data, or citations in the paper unless explicitly allowed by the feedback.
-
---- CURRENT FORMATTING FEEDBACK ---
+            prompt = f"""=== FORMATTING FEEDBACK ===
 {json.dumps(formatting_review, indent=2)}
 
---- CONFERENCE GUIDELINES ---
+=== CONFERENCE GUIDELINES ===
 {self._read_file(self.guidelines_path)}
 
---- CURRENT LATEX SOURCE ---
+=== TEMPLATE PACKAGES AND MACROS ===
+{self._macros(self.current_tex)}
+
+=== CURRENT LATEX SOURCE ===
 {self.current_tex}
 
-Output the Full Revised LaTeX only, inside a 
-```latex 
-paper_content
-``` 
-block.
-"""
+=== TASK ===
+Fix the reported formatting problems and return the complete LaTeX source in the required format."""
 
             try:
                 response_dict = llm.generate(
                     LLMRequest(
                         parts=[Part.text_part(prompt)],
+                        system=format_fix_system_prompt,
                         parser=lambda x: {"raw_response": x},
                         check_parsed_response_not_none=False,
                     ),
@@ -539,19 +682,11 @@ block.
                     new_tex = raw_response.strip()
 
                 candidate_tex_name = f"formatted_candidate_v{fmt_i + 1}"
-                candidate_tex_path = os.path.join(
-                    self.work_dir, f"{candidate_tex_name}.tex"
-                )
-                candidate_pdf_path = os.path.join(
-                    self.work_dir, f"{candidate_tex_name}.pdf"
+                new_tex, candidate_pdf_path, check_info = self._compile_checked(
+                    new_tex, candidate_tex_name
                 )
 
-                with open(candidate_tex_path, "w", encoding="utf-8") as f:
-                    f.write(new_tex)
-
-                compile_latex(self.work_dir, candidate_pdf_path, candidate_tex_name)
-
-                if os.path.exists(candidate_pdf_path):
+                if candidate_pdf_path is not None:
                     print(
                         f" >> Formatting iteration {fmt_i + 1} compiled successfully."
                     )
@@ -572,6 +707,8 @@ block.
                         "formatting_feedback": formatting_review,
                     }
                     self.format_worklogs[f"v{fmt_i + 1}"] = log_entry
+                if check_info["problems"] or check_info["repaired"]:
+                    log_entry["latex_check"] = check_info
 
                 format_worklog_save_path = os.path.join(
                     self.work_dir, "format_refinement_worklog.json"
