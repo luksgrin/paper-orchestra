@@ -85,11 +85,15 @@ def test_cut_off_document_is_reported():
 
 
 def test_the_cached_full_papers_pass_except_the_broken_one():
-    """No false positives on the real drafts of the latest run."""
-    workdir = "/Users/apophis/Documents/paper-orchestra/paper_output_synthetic"
+    """No false positives on the real drafts of a recorded run.
+
+    Opt-in: set PAPER_ORCHESTRA_TEST_RUN_DIR to the output directory of the
+    run whose first refinement draft had the unbalanced \\emph.
+    """
+    workdir = os.environ.get("PAPER_ORCHESTRA_TEST_RUN_DIR", "")
     path = os.path.join(workdir, "content_refinement_workdir")
-    if not os.path.isdir(path):
-        pytest.skip("run directory not available")
+    if not workdir or not os.path.isdir(path):
+        pytest.skip("PAPER_ORCHESTRA_TEST_RUN_DIR is not set")
     for name in ("initial_draft.tex", "final_refined_paper.tex"):
         assert find_latex_problems(open(os.path.join(path, name)).read()) == []
     broken = open(os.path.join(path, "refined_paper_v1.tex")).read()
