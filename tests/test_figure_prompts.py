@@ -192,3 +192,23 @@ def test_tikz_answers_go_into_the_fixed_preamble():
     assert (
         measure_pdf(result.pdf_bytes, max_width_cm=size.width_cm).min_font_pt >= 8.5
     )  # \\small at 10 pt
+
+
+@needs_pdflatex
+def test_echoed_preamble_and_sans_switch_still_compile_in_the_paper_font():
+    import pymupdf
+
+    from utils.diagram_renderers import get_renderer, tikz_document
+
+    geometry = fg.PageGeometry()
+    body = (
+        "\\begin{tikzpicture}\\tikzset{every node/.style={font=\\sffamily\\small}}"
+        "\\node[fig box] {Student};\\end{tikzpicture}"
+    )
+    echoed = tikz_document(body, geometry)  # the model returns a full document
+    size = fg.figure_size(geometry, "diagram", "16:9")
+    result = get_renderer("tikz").render("```latex\n" + echoed + "```", size, geometry)
+    assert result.ok, result.error
+    with pymupdf.open(stream=result.pdf_bytes, filetype="pdf") as doc:
+        fonts = {f[3] for f in doc[0].get_fonts()}
+    assert any("NimbusRom" in f or "Times" in f for f in fonts), fonts

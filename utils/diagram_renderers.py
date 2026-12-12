@@ -153,6 +153,9 @@ def tikz_preamble(geometry: PageGeometry) -> str:
         f"\\documentclass[tikz,border=1pt,{geometry.base_font_pt}pt]{{standalone}}\n"
         "\\usepackage[T1]{fontenc}\n"
         f"{font}"
+        # The paper's text font throughout: a sans-serif switch in the
+        # model's code still gives the paper's font.
+        "\\renewcommand{\\sfdefault}{\\rmdefault}\n"
         "\\usepackage{amsmath,amssymb}\n"
         f"\\usetikzlibrary{{{TIKZ_LIBRARIES}}}\n"
         f"{colours}{TIKZ_STYLES}\n"
@@ -194,7 +197,13 @@ def tikz_body(code: str) -> str:
         return "\\begin{tikzpicture}\n" + code.strip() + "\n\\end{tikzpicture}"
     picture = match.group(0)
     outside = code[: match.start()] + code[match.end() :]
-    definitions = "\n".join(_definitions(outside))
+    # Our own preamble, if the model echoed it back, is not copied in again.
+    definitions = "\n".join(
+        d
+        for d in _definitions(outside)
+        if "fig box/.style" not in d
+        and not any(f"{{{name}}}" in d.split("}", 1)[0] + "}" for name in TIKZ_COLOURS)
+    )
     if definitions:
         head = re.match(r"\\begin\{tikzpicture\}(\[[^\]]*\])?", picture).group(0)
         picture = head + "\n" + definitions + picture[len(head) :]
@@ -226,7 +235,7 @@ The picture is placed into a fixed standalone document that already loads the pa
 
 Ready to use:
 - Colours: {colours}, plus mixes such as figblue!15 for fills. Define any other colour with \definecolor inside the tikzpicture.
-- Styles: "fig box" (rounded box, \small), "fig label" and "fig note" (\footnotesize text), "fig arrow" (arrow), "fig group" (dashed outline for grouping). Nodes default to \small (9 pt); \footnotesize is 8 pt and \scriptsize 7 pt, the smallest allowed; never use \tiny.
+- Styles: "fig box" (rounded box, \small), "fig label" and "fig note" (\footnotesize text), "fig arrow" (arrow), "fig group" (dashed outline for grouping). Nodes default to \small (9 pt); \footnotesize is 8 pt and \scriptsize 7 pt, the smallest allowed; never use \tiny. Keep the document's font family (no \sffamily or \ttfamily) so the figure matches the paper's text.
 
 Coordinates: lengths are in cm at print size and the picture is printed without scaling, so the whole drawing must fit in x from 0 to {size.width_cm:.1f} and y from 0 to {size.height_cm:.1f}. Place nodes with the positioning library (right=0.4cm of ...) or explicit coordinates, set text width or minimum width for boxes so each label fits, and keep elements from overlapping.
 

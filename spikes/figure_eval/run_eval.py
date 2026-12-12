@@ -84,14 +84,15 @@ def main():
     from utils import llm
     from utils.config import OrchestraConfig, activate
 
+    import inspect
+
     extra = {}
-    try:
+    if "page_geometry" in inspect.signature(process_single_figure).parameters:
         from utils.figure_geometry import probe_page_geometry
 
         extra["page_geometry"] = probe_page_geometry(args.template)
         print("page geometry:", extra["page_geometry"], flush=True)
-    except ImportError:
-        pass  # code from before figure sizing existed
+    # (older code has no figure sizing: nothing to pass)
 
     out_dir = os.path.join(args.out, args.label)
     os.makedirs(out_dir, exist_ok=True)
