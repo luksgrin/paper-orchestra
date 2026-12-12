@@ -105,14 +105,19 @@ def test_review_prompts_ask_for_an_assessment():
         assert not REASONING_REQUEST.search(prompt), prompt[:200]
     assert "ASSESSMENT:" in AGENTREVIEW_INSTRUCTIONS
     assert "REVIEW JSON:" in AGENTREVIEW_INSTRUCTIONS
-    # The review JSON schema and scales are unchanged.
+    # The review JSON fields are unchanged; v2 scores sub-axes 1-10, the
+    # original rubric (kept as v1) 1-4.
     for field in (
-        '"Originality": A rating from 1 to 4',
+        '"Originality": A rating from 1 to 10',
         '"Overall": A rating from 1 to 10',
         '"Confidence": A rating from 1 to 5',
         '"Decision": A decision',
     ):
         assert field in AGENTREVIEW_INSTRUCTIONS
+    assert (
+        '"Originality": A rating from 1 to 4'
+        in agent_review.AGENTREVIEW_INSTRUCTIONS_V1
+    )
 
 
 # --- parsing -------------------------------------------------------------------
@@ -284,3 +289,53 @@ def test_partial_review_failure_lets_the_stage_finish(tmp_path, env, fake_latex)
     base = _base_dir(tmp_path)
     assert _write(base, use_plotting=False)
     assert _state(base)["stages"]["refinement"]["status"] == "done"
+
+
+# --- rubric versions ---------------------------------------------------------------
+
+
+def test_v2_rubric_anchors_every_overall_score_and_keeps_the_original_ones():
+    v2 = get_agentreview_system_prompt()
+    v1 = get_agentreview_system_prompt(rubric_version=agent_review.RUBRIC_V1)
+    for k in range(1, 11):
+        assert f"* {k}: " in v2
+    for k in (10, 8, 6, 5, 3, 1):  # original anchors, same wording
+        assert agent_review.SCORE_CALCULATION[k] in v2
+        assert agent_review.SCORE_CALCULATION[k] in v1
+    for k in (9, 7, 4, 2):
+        assert f"* {k}: " not in v1
+    assert agent_review.REVIEW_RUBRIC_VERSION == agent_review.RUBRIC_V2
+
+
+def _sub_review(overall, axis_value):
+    return (
+        "ASSESSMENT:\nok\n\nREVIEW JSON:\n```json\n"
+        + json.dumps({"Overall": overall, "Originality": axis_value, "Confidence": 4})
+        + "\n```"
+    )
+
+
+def test_reviews_record_the_rubric_and_ensemble_scores(fake):
+    backend = fake(
+        [_sub_review(7, 7), _sub_review(6, 8), _sub_review(4, 6), _review(5)]
+    )
+    review = perform_review_agentreview("paper", "m")
+    assert review["RubricVersion"] == "agentreview-v2"
+    assert review["Overall"] == 6  # round(mean(7, 6, 4))
+    assert review["EnsembleScores"]["Overall"] == [7, 6, 4]
+    assert review["Originality"] == 7  # 1-10 sub-axes are kept under v2
+    assert "1 to 10 (1-2 low" in backend.requests[0].parts[0].text
+    assert "1 to 10 (1-2 low" in backend.requests[-1].parts[0].text  # meta too
+
+
+def test_the_original_rubric_stays_available(fake):
+    backend = fake(
+        [_sub_review(5, 7), _sub_review(5, 3), _sub_review(3, 2), _review(5)]
+    )
+    review = perform_review_agentreview(
+        "paper", "m", rubric_version=agent_review.RUBRIC_V1
+    )
+    assert review["RubricVersion"] == "agentreview-v1"
+    assert review["EnsembleScores"]["Originality"] == [3, 2]  # 7 is out of range
+    assert "A rating from 1 to 4" in backend.requests[0].parts[0].text
+    assert "* 7: " not in backend.requests[0].system
