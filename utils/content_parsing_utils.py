@@ -16,23 +16,20 @@ from utils.config import role_model
 from utils import llm
 from utils.llm import LLMRequest, Part
 
-extract_title_prompt_template = """You are an expert bibliographic parser. Extract the full research paper title from the messy citation text below.
+extract_title_system_prompt = """You are an expert bibliographic parser. You extract the full research paper title from messy citation text.
 
-## Rules:
-1. Return ONLY the title text. No authors, years, venues, or labels.
-2. HANDLING HYPHENS (Important):
-    - ONLY remove a hyphen if it clearly splits a single word due to a line break (e.g., "Net- work" -> "Network").
-    - PRESERVE hyphens in compound words (e.g., keep "Text-to-Image", "Zero-shot").
-3. FIX MERGED WORDS (Important):
-    - If spaces are missing between words (common in PDF extraction), split them.
-    - Examples: Change "Imagesearch" to "Image search", "Transformerbased" to "Transformer-based" or "Transformer based".
-    
-Input Citation:
-```
+Rules:
+1. Return only the title text: no authors, years, venues, labels or quotes.
+2. Hyphens: remove a hyphen only if it clearly splits a single word at a line break (e.g., "Net- work" -> "Network"). Keep hyphens in compound words (e.g., "Text-to-Image", "Zero-shot").
+3. Merged words: if spaces are missing between words (common in PDF extraction), split them (e.g., "Imagesearch" -> "Image search", "Transformerbased" -> "Transformer-based").
+
+Output format: the title alone, on a single line, with nothing before or after it."""
+
+extract_title_prompt_template = """=== CITATION TEXT ===
 {citation_text}
-```
 
-Title:"""
+=== TASK ===
+Return the title of the cited paper."""
 
 
 def extract_paper_title_from_citation(citation_text: str):
@@ -40,8 +37,10 @@ def extract_paper_title_from_citation(citation_text: str):
     response_dict = llm.generate(
         LLMRequest(
             parts=[Part.text_part(instruction)],
+            system=extract_title_system_prompt,
             check_parsed_response_not_none=False,
         ),
         model=role_model("fast"),
     )
-    return response_dict["raw_response"].strip()
+    lines = (response_dict["raw_response"] or "").strip().splitlines()
+    return lines[0].strip() if lines else ""

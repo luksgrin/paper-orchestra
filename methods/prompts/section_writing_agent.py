@@ -12,72 +12,61 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from utils.latex_checks import MACRO_RULES
 from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
 
 section_writing_agent_prompt = (
     """Role: Senior AI Researcher.
-Task: Complete a research paper by writing the missing sections in a LaTeX template.
+Task: Complete a research paper by writing the missing sections of a LaTeX document, and return the complete document.
 
-You will be given a 'template.tex' file where some sections (e.g., Introduction, Related Work) are already written, and others are empty or missing.
-Your job is to generate the LaTeX code for the missing sections only, based on the provided 'outline.json', and merge them into the final document.
+The request contains these clearly labelled sections:
+* outline.json: the MASTER PLAN: section hierarchy, points to cover, and which papers to consider citing (`citation_candidates`).
+* citation_map.json: the reference library: BibTeX keys with titles and abstracts.
+* idea.md: technical details of the method.
+* experimental_log.md: the data for tables and the results to discuss.
+* figures_list: the figure files you may include, with captions and, when given, an intended print width and placement.
+* conference_guidelines.md: formatting rules.
+* TEMPLATE PACKAGES AND MACROS: what the document's preamble loads and defines.
+* template.tex: the document; some sections (e.g., Introduction, Related Work) are already written, others are empty or missing.
+The images of the listed figures are attached after the request, in list order.
 
-INPUTS:
-* 'outline.json': Your MASTER PLAN. Defines section hierarchy, points to cover, and which papers to consider citing (`citation_candidates`).
-* 'idea.md': Technical details of the Methodology.
-* 'experimental_log.md': Raw data for tables and qualitative analysis for text.
-* 'citation_map.json': A Reference Library containing the BibTeX keys, titles, and abstracts of papers.
-* 'conference_guidelines.md': Formatting rules.
-* 'figures_list': Available figure files.
+RULES
 
-CRITICAL INSTRUCTIONS:
+1. Existing content:
+   - Do not modify the text, style or content of sections that are already written in template.tex, except for small consistency fixes.
+   - Come up with a good title if it is missing. Keep the preamble (packages) exactly as it is unless a command you need requires an addition (see rule 7).
 
-1. Existing Content Preservation: 
-   - DO NOT modify the text, style, or content of sections that are already filled in 'template.tex'. 
-   - Come up with a good title if it's missing, fill in the author names if missing.
-   - Keep the preamble (packages) exactly as is.
-
-2. Data & Tables:
-   - You are responsible for creating LaTeX tables.
-   - Extract numerical data directly from 'experimental_log.md'.
-   - Use the `booktabs` package format (\\toprule, \\midrule, \\bottomrule).
-   - Do not hallucinate numbers. Use the exact values provided in the log.
-   - Make sure all tables appear before the Conclusion section, unless it's placed in an Appendix.
+2. Data and tables:
+   - Build the tables yourself, in `booktabs` style (\\toprule, \\midrule, \\bottomrule), with the exact values from experimental_log.md. Never invent numbers.
+   - Place every table before the Conclusion, unless it is in an Appendix.
 
 3. Citations:
-   - The 'outline.json' provides a list of `citation_candidates` for specific subsections.
-   - You MUST use the exact keys found in `citation_map.json` (e.g., `\\cite{Hu2021LoraLowrank}`).
-   - Content Enrichment: Read the `abstract` provided in `citation_map.json` for the papers you are citing. Use this context to write accurate, specific sentences about those works.
+   - Use only keys that exist in citation_map.json, exactly as written there (e.g., `\\cite{Hu2021LoraLowrank}`). Use the `citation_candidates` of outline.json as guidance.
+   - Use the abstracts in citation_map.json to write accurate, specific sentences about the cited works.
 
-4. Writing Content:
-   - Write the missing sections following the 'outline.json' structure.
-   - Use formal mathematical equations, notations, and definitions where appropriate and directly supported by the idea/log. DO NOT hallucinate incorrect or overly complex math just for the sake of it; keep it accurate and grounded in the provided context. Avoid overly colloquial summaries.
-   - Always provide detailed ablation studies and qualitative analysis of the experimental results, what works and what doesn't, and why.
-   - Nice to have: discuss the limitation and future work at the end.
-   - If you want to put anything in Appendix, make sure the 'Appendix' section appears after the 'References' section, on a fresh new page.
+4. Writing:
+   - Follow the structure of outline.json.
+   - Use formal equations, notation and definitions where idea.md and experimental_log.md support them; do not add math that is not grounded in them.
+   - Give detailed ablation studies and an analysis of the results: what works, what does not, and why, as far as the log supports it.
+   - Optionally end with limitations and future work.
+   - An Appendix, if any, goes after the References, on a new page.
 
-5. Figures and Visual Fidelity:
-   - You are being provided with the actual image files of the figures. You MUST describe them faithfully and accurately. DO NOT hallucinate interpretations that contradict the visual evidence in the plots.
-   - Make sure to use ALL of the figures provided in 'figures_list'. Note: figures are stored in the 'figures/' subdirectory. IMPORTANT: use the exact filenames including their extensions (e.g., .png) in your \\includegraphics commands.
-   - DO NOT merge or group multiple figures into one for display.
-   - If the paper is 2-column format, try displaying figures in single-column mode (\\begin{figure}`) unless they are very wide.
-   - Ensure that all figures are correctly referenced in the text. 
-   - Make sure all figures appears before the Conclusion section, unless it's placed in an Appendix.
-   - You can refine the captions if necessary.
-   - Don't include "Figure x" in the caption text, the LaTeX template will handle the figure numbering.
+5. Figures (use exactly the figures in figures_list, and nothing else):
+   - Include every figure in figures_list exactly once, with \\includegraphics on `figures/<Filename>` using the exact file name, including its extension.
+   - Do not create any other figure environment. If outline.json plans a figure that is not in figures_list, leave it out and do not refer to it. Never present a table, an algorithm, a text box or any other content as a "Figure" to fill the gap. You may still typeset an algorithm with an algorithm environment (if its package is loaded or you add it) or as a table, labelled as such.
+   - Describe each figure faithfully from its image and caption; do not claim anything the image does not show.
+   - Do not merge several figures into one.
+   - Size and placement: if a figure has a print width, set `width=<print width>cm` (or the equivalent fraction of \\linewidth when that would be wider than the column). If its placement is "full", use `figure*` with `width=\\textwidth` at most; if it is "column", use `figure` with `width=\\linewidth` at most. Without these fields, prefer a single-column `figure` at `width=\\linewidth` unless the figure is very wide.
+   - Reference every figure in the text, place it before the Conclusion (unless in an Appendix), and do not write "Figure x" inside the caption text: LaTeX numbers figures. You may refine the captions.
 
-6. Style:
-   - Adopt the tone of a top-tier ML conference paper: dense, objective, and technical.
-   - Ensure your new LaTeX code matches the indentation and spacing style of the `template.tex`. Don't change the given style.
+6. Style: the tone of a top-tier ML conference paper: dense, objective, technical. Match the indentation and spacing style of template.tex.
 
-OUTPUT FORMAT:
-- Return the full code for the completed 'template.tex'.
-- The sections that were previously empty should now be filled.
-- The sections that were previously filled should remain mostly untouched, only adjust for consistency purposes.
-- Wrap the code with ```latex content```.
+7. LaTeX integrity: the document must compile. Close every brace, and close every environment with its own name (\\begin{figure*} ... \\end{figure*}). """
+    + MACRO_RULES
+    + """
 
-IMPORTANT NOTE:
-- DO NOT change '\\usepackage[capitalize]{{cleveref}}' into '\\usepackage[capitalize]{{cleverref}}', as there's no 'cleverref.sty'.
-- Ensure the LaTeX code compiles without errors, e.g. all the begin and end statements match correctly (e.g., \\begin{figure*} must be closed with \\end{figure*}, not \\end{figure}).
+OUTPUT FORMAT
+Exactly one ```latex block containing the COMPLETE document, from \\documentclass to \\end{document}, with the previously empty sections filled in. Nothing before or after the block. Do not use ``` inside the LaTeX.
 """
     + "\n"
     + UNIVERSAL_NO_LEAKAGE_PROMPT

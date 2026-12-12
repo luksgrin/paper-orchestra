@@ -25,6 +25,7 @@ from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
 )
 from utils.config import model_for
+from utils.latex_checks import template_macros_summary
 from utils import llm
 from utils.llm import LLMRequest, Part, parse_gemini_latex_results
 from utils import scholar_utils
@@ -618,43 +619,46 @@ class HybridLiteratureAgent:
         )
         core_problem = intro_plan.get("problem_gap_hypothesis", "N/A")
 
+        schema = json.dumps(DiscoveryResult.model_json_schema())
         if task.get("search_type") == "targeted":
-            prompt = f"""
-            Identify the SPECIFIC academic paper described by this hint: "{task["focus"]}".
-            
-            CONTEXT: {task["context"]}
-            CUTOFF DATE: Published BEFORE {cutoff_date}
-            
-            INSTRUCTIONS:
-            1. Use Google Search to find the EXACT title and year of this paper.
-            2. If the hint refers to a dataset, model architecture, or baseline (e.g., "research paper introducing..."), you MUST find the primary, original paper that introduced it.
-            3. Return EXACTLY 1 candidate paper that matches best.
+            prompt = f"""=== HINT ===
+{task["focus"]}
 
-            YOU MUST return the results in json format (```json content```) following this schema:
-            {DiscoveryResult.model_json_schema()}
-            """
+=== CONTEXT ===
+{task["context"]}
+
+=== CUTOFF ===
+Published before {cutoff_date}
+
+=== TASK ===
+Identify the specific academic paper this hint describes. Search the web to find its exact title and year. If the hint names a dataset, model architecture, metric or baseline (e.g., "research paper introducing ..."), find the primary, original paper that introduced it. Return exactly 1 candidate: the best match."""
         else:
-            prompt = f"""
-            Find 10-15 highly relevant, influential academic papers matching the search task. Do not force results; only return strictly relevant papers.
-            
-            SEARCH TASK: {task["focus"]}
-            CONTEXT FOR TASK: {task["context"]}
-            BROADER PROJECT PROBLEM: {core_problem}
-            CUTOFF DATE: Published BEFORE {cutoff_date}
-            
-            INSTRUCTIONS:
-            1. Use Google Search to find REAL papers (ArXiv, CVPR, NeurIPS, ICML, ICLR, etc.).
-            2. Only return papers published in top-tier conferences or journals, or highly-cited works, or the exact state-of-the-art relevant to the task.
+            prompt = f"""=== SEARCH TASK ===
+{task["focus"]}
 
-            YOU MUST return the results in json format (```json content```) following this schema:
-            {DiscoveryResult.model_json_schema()}
-            """
+=== CONTEXT FOR THE TASK ===
+{task["context"]}
+
+=== BROADER PROJECT PROBLEM ===
+{core_problem}
+
+=== CUTOFF ===
+Published before {cutoff_date}
+
+=== TASK ===
+Search the web for 10-15 highly relevant, influential academic papers that match the search task (arXiv, CVPR, NeurIPS, ICML, ICLR, journals, ...). Return only papers that really exist and are strictly relevant: top-tier conference or journal papers, highly cited works, or the exact state of the art for the task. Do not pad the list."""
+        system = f"""You are a research librarian helping to write the related-work part of a paper. You find real, published academic papers with your web search tool and report them. Never invent a paper, title or year; report only what your searches confirm. Only papers published before the cutoff date given in the request qualify.
+
+Output format: exactly one ```json block and nothing else, with a JSON object that follows this JSON Schema:
+{schema}
+"section_name" is a short label for the search task; each candidate has "title" (exact title), "year" (integer) and "reason" (one sentence on why it fits)."""
 
         # Discovery uses the "fast" role (by default the Gemini flash model
         # with Google Search), whatever the writer model.
         response_dict = llm.generate(
             LLMRequest(
                 parts=[Part.text_part(prompt)],
+                system=system,
                 web_search=True,
                 temperature=0.1 if task.get("search_type") == "targeted" else 0.4,
             ),
@@ -686,12 +690,38 @@ class HybridLiteratureAgent:
             cutoff_date=cutoff_date,
         )
 
+        template = context_payload["template.tex"]
+        try:
+            macros = template_macros_summary(
+                template, os.path.dirname(self.context_paths["template.tex"])
+            )
+        except Exception as e:  # never block writing on the summary
+            print(f"Warning: could not summarize the template macros: {e}")
+            macros = "(not available)"
         user_prompt = "Generate the LaTeX for Introduction and Related Work sections."
+        sections = "\n\n".join(
+            f"=== {name} ===\n{value}"
+            for name, value in [
+                (
+                    "intro_related_work_plan",
+                    json.dumps(context_payload["intro_related_work_plan"], indent=1),
+                ),
+                ("project_idea", context_payload["project_idea"]),
+                (
+                    "project_experimental_log",
+                    context_payload["project_experimental_log"],
+                ),
+                ("citation_checklist", json.dumps(paper_keys)),
+                ("collected_papers", json.dumps(papers_payload, indent=1)),
+                ("TEMPLATE PACKAGES AND MACROS", macros),
+                ("template.tex", template),
+            ]
+        )
         response_dict = llm.generate(
             LLMRequest(
                 parts=[
                     Part.text_part(user_prompt),
-                    Part.text_part(json.dumps(context_payload)),
+                    Part.text_part(sections),
                 ],
                 system=writer_system_prompt,
                 parser=parse_gemini_latex_results,

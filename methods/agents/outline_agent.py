@@ -35,19 +35,26 @@ class OutlineAgent:
         conference_guidelines_file: str,
         output_filepath: str = None,
     ):
-        # The system prompt is sent as the leading user part, as before.
-        parts = [
-            Part.text_part(
-                outline_agent_system_prompt.format(cutoff_date=self.cutoff_date)
+        # Role and rules in the system text; the inputs as labelled sections.
+        user = (
+            "=== idea.md ===\n"
+            + (load_md_file(idea_file) or "")
+            + "\n\n=== experimental_log.md ===\n"
+            + (load_md_file(experimental_log_file) or "")
+            + "\n\n=== template.tex ===\n"
+            + (load_md_file(latex_template_file) or "")
+            + "\n\n=== conference_guidelines.md ===\n"
+            + (load_md_file(conference_guidelines_file) or "")
+            + "\n\n=== TASK ===\nWrite the paper outline as specified, as one "
+            "```json block."
+        )
+        response_dict = llm.generate(
+            LLMRequest(
+                parts=[Part.text_part(user)],
+                system=outline_agent_system_prompt.format(cutoff_date=self.cutoff_date),
             ),
-            Part.text_part("'idea.md':\n" + load_md_file(idea_file)),
-            Part.text_part(
-                "'experimental_log.md':\n" + load_md_file(experimental_log_file)
-            ),
-            Part.text_part("'template.tex':\n" + load_md_file(latex_template_file)),
-            Part.text_part(load_md_file(conference_guidelines_file)),
-        ]
-        response_dict = llm.generate(LLMRequest(parts=parts), model=self.model_name)
+            model=self.model_name,
+        )
         json_result = response_dict["parsed_response"]
         if output_filepath is not None:
             with open(output_filepath, "w") as f:
